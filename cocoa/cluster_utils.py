@@ -852,13 +852,21 @@ def tree_heights(tree, percentiles=(1, 5, 10, 25, 50, 75, 90, 95, 99)):
                     `min_dist_diff`).
 
     """
-    _, _, node_dist, n_obs = tree
-    heights = np.asarray(node_dist)[n_obs:]
+    _, parent, node_dist, n_obs = tree
+    parent, node_dist = np.asarray(parent), np.asarray(node_dist)
+    heights = node_dist[n_obs:]
+
+    # Height difference between each (non-root) cluster and its parent - this is
+    # what `min_dist_diff` is compared against
+    nodes = np.arange(n_obs, len(node_dist))
+    nodes = nodes[parent[nodes] >= 0]
+    height_diffs = node_dist[parent[nodes]] - node_dist[nodes]
+
     percentiles = list(percentiles)
     return pd.DataFrame(
         {
             "height": np.percentile(heights, percentiles),
-            "height_diff": np.percentile(np.abs(np.diff(heights)), percentiles),
+            "height_diff": np.percentile(height_diffs, percentiles),
         },
         index=pd.Index(percentiles, name="percentile"),
     )
