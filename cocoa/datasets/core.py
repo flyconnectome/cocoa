@@ -48,10 +48,8 @@ class DataSet(ABC):
 
     @property
     def neuroglancer_source(self):
-        """Neuroglancer source for this dataset."""
-        if not hasattr(self, "_neuroglancer_source"):
-            raise ValueError("No neuroglancer source defined for this dataset.")
-        return self._neuroglancer_source
+        """Neuroglancer source for this dataset (None if not defined)."""
+        return getattr(self, "_neuroglancer_source", None)
 
     @neuroglancer_source.setter
     def neuroglancer_source(self, value):
