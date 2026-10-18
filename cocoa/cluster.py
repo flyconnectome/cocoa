@@ -477,7 +477,17 @@ class Clustering:
             adjacencies.append(pd.concat((down, up), axis=1))
             sources += [ds.label] * adjacencies[-1].shape[0]
             labels += ds.get_labels(ds.neurons).tolist()
-        self.vect_ = pd.concat(adjacencies, axis=0).astype(VECT_DTYPE)
+        vect = pd.concat(adjacencies, axis=0)
+
+        # Make sure the counts fit into VECT_DTYPE (which is kept small to save memory)
+        max_count = vect.max().max() if vect.size else 0
+        if max_count > np.iinfo(VECT_DTYPE).max:
+            raise ValueError(
+                f"Connectivity vector contains counts of up to {max_count:,} which "
+                f"exceeds the maximum of {np.iinfo(VECT_DTYPE).max:,} for "
+                f"{np.dtype(VECT_DTYPE).name}."
+            )
+        self.vect_ = vect.astype(VECT_DTYPE)
         self.vect_sources_ = np.array(sources)
         self.vect_labels_ = np.array(labels)
 
