@@ -898,7 +898,8 @@ def _get_mcns_types(
     print(f"Caching male CNS `type` annotations from {source}... ", end="", flush=True)
 
     # This function makes sure that columns have the same name regardless of source
-    meta = _get_mcns_meta(source=source)
+    # N.B. copy because we modify the (cached!) meta below
+    meta = _get_mcns_meta(source=source).copy()
 
     # Drop some known bad types
     if exclude_bad_types:
@@ -943,7 +944,8 @@ def _get_manc_types(
     print(f"Caching male VNC `type` annotations from {source}... ", end="", flush=True)
 
     # This function makes sure that columns have the same name regardless of source
-    meta = _get_manc_meta(source=source)
+    # N.B. copy because we modify the (cached!) meta below
+    meta = _get_manc_meta(source=source).copy()
 
     if backfill_types:
         _backfill_types(meta, backfill_types)

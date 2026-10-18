@@ -139,7 +139,8 @@ class MaleCNS(JaneliaDataSet):
             raise ValueError(
                 "`backfill_types` must be a str, a list or tuple or `None`"
             )
-        self.backfill_types = backfill_types
+        # N.B. must be hashable for the (cached) type helpers
+        self.backfill_types = tuple(backfill_types) if backfill_types else None
         self.rois = rois
         self._neuroglancer_source = _DEFAULT_NEUROGLANCER_SOURCE
 
