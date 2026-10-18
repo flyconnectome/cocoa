@@ -1143,38 +1143,6 @@ class Clustering:
 
         return axes
 
-    @req_compile
-    def interactive_dendrogram(
-        self, clusters=None, labels=None, link_method="ward", open=True, **kwargs
-    ):
-        """Make an interactive dendrogram using plotly dash.
-
-        Parameters
-        ----------
-
-        """
-
-        from .app import interactive_dendrogram
-
-        app = interactive_dendrogram(
-            self.dists_,
-            clusters=clusters,
-            labels=labels,
-            symbols=self.vect_sources_,
-            marks=self.dists_.index.astype(str),
-            linkage_method=link_method,
-        )
-
-        defaults = dict(debug=False, port="8051")
-        defaults.update(kwargs)
-
-        app.run_server(**defaults)
-
-        if open:
-            pass
-
-        return app
-
     def remove_low_cn(self, threshold=0, recompile=False, inplace=False):
         """Drop neurons with less than `threshold` connectivity going into
         the clustering.

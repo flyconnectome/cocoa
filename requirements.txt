@@ -7,8 +7,6 @@ seaborn
 matplotlib
 fafbseg >= 3.0.0
 requests
-dash
-dash-bootstrap-components
 umap-learn
 neuprint-python
 networkx
