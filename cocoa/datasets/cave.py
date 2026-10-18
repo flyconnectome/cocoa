@@ -15,6 +15,8 @@ from .ds_utils import (
     _add_types,
     _get_cave_client,
     _morphology_to_connectivity_types,
+    _check_cave_truncation,
+    CaveQueryTruncatedError,
 )
 from ..utils import collapse_neuron_nodes
 
@@ -575,11 +577,15 @@ class CaveDataset(DataSet, ABC):
         return self
 
 
-def _fetch_synapses(source, target, client, materialization):
+def _fetch_synapses(source, target, client, materialization, batch_size=10):
     """Helper function to fetch connectivity via the CAVE client.
 
     `materialization` must already be resolved (i.e. an integer or "live"),
     see `CaveDataset._resolve_materialization`.
+
+    The CAVE server silently truncates queries that return too many rows. We
+    therefore query in batches of `batch_size` neurons and split any batch
+    that still gets truncated.
     """
     assert materialization == "live" or _is_int(materialization)
 
@@ -589,24 +595,50 @@ def _fetch_synapses(source, target, client, materialization):
     if target is not None:
         target = np.asarray(target).astype(np.int64)
 
-    # Grab connectivity from CAVE
-    if materialization != "live":
-        syn = client.materialize.synapse_query(
-            pre_ids=source, post_ids=target, materialization_version=materialization
-        )
-    else:
+    def query(source, target):
+        if materialization != "live":
+            return client.materialize.synapse_query(
+                pre_ids=source,
+                post_ids=target,
+                materialization_version=materialization,
+            )
         filter_in_dict = {}
         if source is not None:
             filter_in_dict["pre_pt_root_id"] = source
         if target is not None:
             filter_in_dict["post_pt_root_id"] = target
-        syn = client.materialize.live_query(
+        return client.materialize.live_query(
             filter_in_dict=filter_in_dict,
             timestamp=dt.datetime.utcnow(),
             table=client.materialize.synapse_table,
         )
 
-    return syn
+    # Batch whichever side is given (the sources if both are)
+    ids = source if source is not None else target
+    batches = [ids[i : i + batch_size] for i in range(0, len(ids), batch_size)]
+
+    syn = []
+    while batches:
+        batch = batches.pop()
+        try:
+            # N.B. only keep the result if it wasn't truncated
+            with _check_cave_truncation():
+                if source is not None:
+                    res = query(batch, target)
+                else:
+                    res = query(None, batch)
+            syn.append(res)
+        except CaveQueryTruncatedError:
+            if len(batch) == 1:
+                raise CaveQueryTruncatedError(
+                    f"Query for neuron {batch[0]} was truncated by the CAVE server."
+                )
+            batches += [batch[: len(batch) // 2], batch[len(batch) // 2 :]]
+
+    if not syn:
+        return pd.DataFrame(columns=["pre_pt_root_id", "post_pt_root_id"])
+
+    return pd.concat(syn, ignore_index=True)
 
 
 def _fetch_edges(source, target, client, materialization):

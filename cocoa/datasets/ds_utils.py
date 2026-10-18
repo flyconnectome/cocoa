@@ -1,6 +1,7 @@
 import os
 import clio
 import hashlib
+import logging
 import requests
 
 import numpy as np
@@ -14,6 +15,7 @@ from pathlib import Path
 from fafbseg import flywire
 from urllib.parse import urlparse
 from functools import lru_cache
+from contextlib import contextmanager
 
 CACHE_DIR = "~/.cocoa/cache/"
 FLYWIRE_ANNOT_URL = "https://github.com/flyconnectome/flywire_annotations/raw/main/supplemental_files/Supplemental_file1_neuron_annotations.tsv"
@@ -200,6 +202,14 @@ def download_cache_cave_table(
     cache_name = f"{table}_{materialization}_{last_modified_hash}.feather"
     fp = _cache_dir() / cache_name
 
+    # Earlier versions paged through tables by offset which could duplicate
+    # some rows (and miss others) -> don't reuse such files
+    if fp.exists() and not force_reload:
+        ids = pd.read_feather(fp, columns=["id"]).id
+        if ids.duplicated().any():
+            print(f"Cached {fp.name} contains duplicated rows - downloading again.")
+            force_reload = True
+
     if not fp.exists() or force_reload:
         if verbose:
             print(
@@ -221,8 +231,82 @@ def download_cache_cave_table(
     return fp
 
 
+class CaveQueryTruncatedError(RuntimeError):
+    """Raised when the CAVE server truncated a query result."""
+
+
+class _WarningCollector(logging.Handler):
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.messages = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+@contextmanager
+def _check_cave_truncation():
+    """Raise if the CAVE server truncated a query made inside this context.
+
+    The server caps the number of rows returned per query and only signals
+    this via a "Limited query to N rows" warning header, which caveclient
+    merely logs. We capture that log message and turn it into an error.
+    """
+    logger = logging.getLogger("caveclient.base")
+    collector = _WarningCollector()
+    logger.addHandler(collector)
+    try:
+        yield
+    finally:
+        logger.removeHandler(collector)
+    truncated = [m for m in collector.messages if "limit" in m.lower()]
+    if truncated:
+        raise CaveQueryTruncatedError(truncated[0])
+
+
+def _max_annotation_id(client, table, materialization, resolution):
+    """Find an upper bound for the annotation IDs in `table`.
+
+    Returns `hi` such that no annotation has an ID >= `hi` and (unless the table
+    is empty) some annotation has an ID >= `hi - resolution`. Uses cheap
+    `limit=1` probes: doubling until we overshoot, then bisecting.
+    """
+
+    def exists(x):
+        return (
+            len(
+                client.materialize.query_table(
+                    table,
+                    materialization_version=materialization,
+                    filter_greater_equal_dict={"id": x},
+                    limit=1,
+                    log_warning=False,  # suppresses the "Limited query to 1 rows" warning
+                )
+            )
+            > 0
+        )
+
+    lo, hi = 0, resolution
+    while exists(hi):
+        lo, hi = hi, hi * 2
+        # Safeguard against e.g. a server that ignores the ID filter
+        if hi > 2**63:
+            raise ValueError(f"Unable to determine the largest annotation ID in {table}")
+    while hi - lo > resolution:
+        mid = (lo + hi) // 2
+        if exists(mid):
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
 def query_table_chunked(client, table, materialization, chunk_size=100_000, verbose=True):
     """Query a cave table in chunks and return a concatenated DataFrame.
+
+    N.B. we page through windows of annotation IDs rather than via offset/limit:
+    the server doesn't guarantee a stable row order between queries, so offset
+    paging can return some rows twice and miss others entirely.
 
     Parameters
     ----------
@@ -233,7 +317,8 @@ def query_table_chunked(client, table, materialization, chunk_size=100_000, verb
     materialization : int
                     Which materialization to use when fetching data.
     chunk_size :    int
-                    Number of rows to fetch per chunk.
+                    Width of the annotation ID window fetched per query. Must
+                    not exceed the server's row limit per query.
     verbose :       bool
 
     Returns
@@ -242,30 +327,43 @@ def query_table_chunked(client, table, materialization, chunk_size=100_000, verb
                     Concatenated DataFrame with all rows from the table.
 
     """
-    # Get total number of rows in the table
-    total_rows = client.materialize.get_annotation_count(table)
+    # Get total number of rows in the table (at the requested materialization)
+    total_rows = client.materialize.get_annotation_count(table, version=materialization)
     if verbose:
-        print(f"Total rows in {table}: {total_rows}")
+        print(f"Total rows in {table}: {total_rows:,}")
 
-    starts = range(0, total_rows, chunk_size)
-    n_chunks = len(starts)
-    dfs = []
-    for i, start in enumerate(starts):
-        end = min(start + chunk_size, total_rows)
+    # N.B. annotation IDs are unique but not contiguous -> find the largest ID
+    # so we know which ID windows to fetch
+    max_id = _max_annotation_id(client, table, materialization, resolution=chunk_size)
+
+    dfs, n_rows = [], 0
+    for start in range(0, max_id, chunk_size):
         if verbose:
-            print(f"Fetching chunk {i+1} / {n_chunks} (rows {start} to {end})... ", end="", flush=True)
-        chunk_df = client.materialize.query_table(
-            table,
-            materialization_version=materialization,
-            offset=start,
-            limit=end-start,
-            log_warning=False # prevents the "Limited query to N rows" warning
-        )
-        dfs.append(chunk_df)
+            print(
+                f"Fetching IDs {start:,} to {start + chunk_size:,} "
+                f"({n_rows:,} / {total_rows:,} rows)... ",
+                end="",
+                flush=True,
+            )
+        with _check_cave_truncation():
+            chunk_df = client.materialize.query_table(
+                table,
+                materialization_version=materialization,
+                filter_greater_equal_dict={"id": start},
+                filter_less_dict={"id": start + chunk_size},
+            )
         if verbose:
             print("Done.")
+        n_rows += len(chunk_df)
+        dfs.append(chunk_df)
 
-    return pd.concat(dfs, ignore_index=True)
+    data = pd.concat(dfs, ignore_index=True)
+    if len(data) != total_rows:
+        print(
+            f"Warning: expected {total_rows:,} rows in {table} but fetched {len(data):,}."
+        )
+
+    return data
 
 
 def _url_to_cache_path(url):
@@ -465,9 +563,12 @@ def _load_cave_banc_annotations(mat=None, with_locations=False):
     columns = ["pt_root_id", "pt_supervoxel_id", "classification_system", "cell_type"]
     if with_locations:
         columns.append("pt_position")
+    columns.append("id")
     data = pd.read_feather(fp, columns=columns)
 
-    # N.B. where there are duplicates, the last row wins
+    # N.B. some neurons have multiple annotations for the same classification
+    # system -> sort by annotation ID so that the most recent one wins
+    data = data.sort_values("id")
     neurons = data.drop_duplicates("pt_root_id", keep="last")
     ann = pd.DataFrame(
         {
