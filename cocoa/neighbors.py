@@ -1,7 +1,5 @@
 """Nearest neighbours of neurons, and features made from connections."""
 
-import warnings
-
 from typing import NamedTuple
 
 import knnect
@@ -91,6 +89,11 @@ def as_neighbors(given, n: int) -> Neighbors:
     return without(Neighbors(indices.astype(np.int32), distances, metric), itself)
 
 
+def from_0_to_1(nb: Neighbors) -> bool:
+    """Whether distances mean how unrelated neurons are, as those of cosine and NBLAST do."""
+    return nb.metric != "euclidean" and nb.distances[nb.indices >= 0].max(initial=0) <= 1 + 1e-6
+
+
 def without(nb: Neighbors, which: np.ndarray) -> Neighbors:
     """Leave out some of the listed neighbours. The others are nearest first."""
     gone = which | (nb.indices < 0)
@@ -128,12 +131,6 @@ def two_hop(neurons: Neurons, keep: int = 200) -> Features:
 
 def combine_features(features: dict[str, Features], weights) -> Features:
     """Side by side, so that similarities are the average of those of each kind."""
-    for name, f in features.items():
-        if none := (f.X.getnnz(axis=1) == 0).sum():
-            warnings.warn(
-                f"{none:,} neurons have no {name!r} features. They are compared by the others alone.",
-                stacklevel=3,
-            )
     blocks = [_unit(f.X, np.sqrt(w)) for f, w in zip(features.values(), weights)]
     columns = [
         # What was combined before keeps its parts apart

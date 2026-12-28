@@ -69,6 +69,10 @@ def as_features(given, columns, n: int) -> Features:
         if not isinstance(columns, pd.DataFrame):
             columns = pd.DataFrame({"label": [str(c) for c in columns]})
         given = Features(X, columns.reset_index(drop=True))
+    if not given.X.has_canonical_format:
+        # The same place can be listed several times, which means the sum
+        given = Features(given.X.copy(), given.columns)
+        given.X.sum_duplicates()
     if given.X.shape[0] != n:
         raise ValueError(f"There are {n:,} neurons, but {given.X.shape[0]:,} rows of features.")
     if not np.isfinite(given.X.data).all():

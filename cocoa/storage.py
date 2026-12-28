@@ -32,6 +32,15 @@ COLORS = ["#e8a33d", "#3fb6c6", "#c65ba6", "#7bbf5a", "#8f7be0", "#d9694a", "#9a
 # Memory for the part of a table that is being written
 PART = 500_000_000
 ID = "__index_level_0__"
+# Where settings for bigclust can have files
+FILES = [
+    ("neuroglancer", "neuropil_mesh"),
+    ("neuroglancer", "transforms", "*", "file"),
+    ("neuroglancer", "parts", "index"),
+    ("neuroglancer", "parts", "files"),
+    ("neuroglancer", "source", "*"),
+    ("meta", "sources", "*", "config", "filepath"),
+]
 
 
 def save(
@@ -55,7 +64,8 @@ def save(
             Neuroglancer. By default those of connecto, in the space of each dataset. Use others
             to show datasets in the same space.
         neuropil: The outline of the brain: a file, a web address, or the notation of Neuroglancer.
-        overwrite: Replace the project in this folder, if there is one. Other files stay.
+        overwrite: Replace the project in this folder, if there is one. Files that cocoa did not write
+            stay.
     """
     path = Path(path).expanduser().absolute()
     datasets = list(dict.fromkeys(project.neurons.dataset))
@@ -85,34 +95,55 @@ def save(
             info["description"] = description
         viewer = dict(info.get("neuroglancer") or {})
         if meshes:
-            known = viewer.get("source")
-            viewer["source"] = (known if isinstance(known, dict) else {}) | meshes
+            known = viewer.get("source") or {}
+            if isinstance(known, str):
+                if known in project.neurons:
+                    raise ValueError(f"The shapes are given by the column {known!r}. Change them there.")
+                known = dict.fromkeys(datasets, known)
+            viewer["source"] = known | meshes
         if neuropil:
             viewer["neuropil_mesh"] = str(neuropil)
         if viewer:
-            info["neuroglancer"] = {"color": info["meta"]["color"]} | _with_files(
-                viewer, lambda file: _bring(file, folder)
-            )
+            info["neuroglancer"] = {"color": info["meta"]["color"]} | viewer
 
-        old = _own_files(path)
-        files = sorted(file.name for file in folder.iterdir())
-        # A file of the user stays theirs, even if it is part of the project
-        others = [file for file in files if file not in old and (path / file).exists()]
-        for file in others:
-            if not _same(path / file, folder / file):
-                raise FileExistsError(f"{path / file} is not part of the project, but would be replaced.")
-        info["cocoa"]["files"] = [file for file in files if file not in others]
-        info = json.dumps(_plain(info), indent=2, default=repr, allow_nan=False)
+        ours, tables = _files_of(path)
 
-        path.mkdir(exist_ok=True)
-        # From here on, there is no project until the new one is complete
-        (path / "info").unlink(missing_ok=True)
-        for file in old:
-            (path / file).unlink(missing_ok=True)
-        for file in files:
-            shutil.move(folder / file, path / file)
-        (path / "info").write_text(info)
+        def bring(file):
+            """Copy a file, so that the project is complete. What is in its folder already can stay."""
+            if Path(file).is_relative_to(path) and (there := str(Path(file).relative_to(path))) not in ours:
+                return there
+            return _bring(file, folder)
+
+        info = _with_files(info, bring)
+        new = {file.name for file in folder.iterdir()}
+        for file in sorted(new - ours - tables):
+            if (path / file).exists():
+                if not _same(path / file, folder / file):
+                    raise FileExistsError(f"{path / file} is not part of the project, but would be replaced.")
+                new.remove(file)
+        info["cocoa"]["files"] = sorted(new)
+        (folder / "info").write_text(json.dumps(_plain(info), indent=2, default=repr, allow_nan=False))
+        _replace(path, folder, old=["info", *ours, *(tables & new)], new=[*sorted(new), "info"])
     return path
+
+
+def _replace(path, folder, old, new):
+    """Move new files into a project, in place of the old ones. If anything fails, all is as before."""
+    path.mkdir(exist_ok=True)
+    aside = Path(tempfile.mkdtemp(dir=folder))
+    try:
+        for file in old:
+            if (path / file).exists():
+                shutil.move(path / file, aside / file)
+        for file in new:
+            shutil.move(folder / file, path / file)
+    except BaseException:
+        for file in new:
+            if not (folder / file).exists():
+                (path / file).unlink(missing_ok=True)
+        for file in aside.iterdir():
+            shutil.move(file, path / file.name)
+        raise
 
 
 def _same(a, b) -> bool:
@@ -134,7 +165,10 @@ def _write(project, folder) -> dict:
     """Write all tables, and return what goes into the file `info`."""
 
     def write(table, stem) -> str:
-        table = table.assign(**{c: _of_one_kind(table[c]) for c in table if table[c].dtype == object})
+        table = table.copy(deep=False)
+        for c in table:
+            if table[c].dtype == object:
+                table[c] = _of_one_kind(table[c])
         table.to_parquet(folder / f"{stem}.parquet", index=False)
         return f"{stem}.parquet"
 
@@ -190,40 +224,59 @@ def _of_one_kind(column) -> pd.Series:
     return column
 
 
-def _own_files(path) -> set[str]:
-    """The files of the project in a folder, apart from `info`. All others are the user's."""
+def _files_of(path) -> tuple[set[str], set[str]]:
+    """The files that cocoa wrote for the project in a folder, and all tables that are part of it."""
     if not (path / "info").is_file():
-        return set()
+        return set(), set()
     info = json.loads((path / "info").read_text())
     if not isinstance(info, dict):
-        return set()
-    # Those written by cocoa, and those that bigclust knows, as it can have changed the project
-    files = list(info.get("cocoa", {}).get("files", []))
+        return set(), set()
+    entries = _embeddings(info)
+    specs = [info.get("meta"), *entries, *(x.get(kind) for x in (info, *entries) for kind in ("features", "distances"))]
+    files = [x.get("file") if isinstance(x, dict) else x for x in specs]
+    ours, tables = (
+        {file for file in some if isinstance(file, str) and file == Path(file).name}
+        for some in (info.get("cocoa", {}).get("files", []), files)
+    )
+    return ours, tables
+
+
+def _embeddings(info) -> list[dict]:
+    """The format of bigclust also allows one instead of a list, and only the name of its file."""
     entries = info.get("embeddings") or []
-    for x in [info, *([entries] if isinstance(entries, dict) else entries)]:
-        specs = [x, *(x.get(kind) for kind in ("meta", "features", "distances"))]
-        files += [spec.get("file") if isinstance(spec, dict) else spec for spec in specs]
-    return {file for file in files if isinstance(file, str) and file == Path(file).name}
+    entries = entries if isinstance(entries, list) else [entries]
+    return [{"file": e} if isinstance(e, str) else e for e in entries]
 
 
-def _with_files(viewer, change) -> dict:
-    """Settings for the viewer, with every file in them replaced by `change(file)`."""
-    viewer = dict(viewer)
-    if "neuropil_mesh" in viewer:
-        viewer["neuropil_mesh"] = change(viewer["neuropil_mesh"])
-    if "transforms" in viewer:
-        viewer["transforms"] = [t | {"file": change(t.get("file"))} for t in viewer["transforms"]]
-    if isinstance(viewer.get("parts"), dict):
-        viewer["parts"] = viewer["parts"] | {
-            key: change(viewer["parts"][key]) for key in ("index", "files") if key in viewer["parts"]
-        }
-    return viewer
+def _with_files(info, change) -> dict:
+    """Settings for bigclust, with every file or folder in them replaced by `change(file)`."""
+
+    def at(settings, *keys):
+        """Change what is at some place in the settings, where "*" is for all there."""
+        key, *rest = keys
+        if not isinstance(settings, (dict, list)):
+            return settings
+        every = settings.items() if isinstance(settings, dict) else enumerate(settings)
+        new = {k: (at(v, *rest) if rest else one(v)) if key in ("*", k) else v for k, v in every}
+        return new if isinstance(settings, dict) else list(new.values())
+
+    def one(file):
+        if not isinstance(file, str) or not file:
+            return file
+        # Shapes are elsewhere, unless they are in a folder
+        scheme = "skeletons://" if file.startswith("skeletons://") else ""
+        rest = file.removeprefix(scheme)
+        return file if "://" in rest else scheme + change(rest)
+
+    for keys in FILES:
+        info = at(info, *keys)
+    if isinstance((viewer := info.get("neuroglancer")), dict) and isinstance(viewer.get("source"), str):
+        info["neuroglancer"] = viewer | {"source": one(viewer["source"])}
+    return info
 
 
 def _bring(file, folder):
     """Copy a local file into the project, so that it is complete."""
-    if not isinstance(file, str) or "://" in file:
-        return file
     source = Path(file).expanduser()
     if not source.is_file():
         return file
@@ -249,8 +302,8 @@ def open(path: str | Path) -> Project:
     if not isinstance(info, dict):
         raise ValueError(f"{path} is a collection. Open one of its projects: {', '.join(map(str, info))}.")
     own = info.pop("cocoa", {})
-    entries = info.pop("embeddings", None) or []
-    entries = [entries] if isinstance(entries, dict) else entries
+    entries = _embeddings(info)
+    info.pop("embeddings", None)
     for i, e in enumerate(entries, start=1):
         e.setdefault("name", f"embedding {i}")
     # Projects of others have features and neighbours only as part of an embedding
@@ -262,6 +315,14 @@ def open(path: str | Path) -> Project:
         name: spec for name, spec in distances.items()
         if isinstance(spec, dict) and str(spec.get("type")).endswith("knn")
     }
+
+    if "neighbors" not in own:
+        for file in {_file(spec) for name, spec in distances.items() if name not in neighbors}:
+            warnings.warn(
+                f"The distances between all neurons in {file} are not read, as cocoa works with "
+                "neighbours. `find_neighbors` finds them if there are features.",
+                stacklevel=2,
+            )
 
     def find(spec):
         """Copies made by bigclust do not have the files that it does not know."""
@@ -318,22 +379,9 @@ def _absolute(info, path) -> dict:
 
     def absolute(file):
         # Some stand for several files, with {shard} in their name
-        there = isinstance(file, str) and "://" not in file and ((path / file).is_file() or "{" in file)
-        return str(path / file) if there else file
+        return str(path / file) if (path / file).exists() or "{" in file else file
 
-    def shapes(source):
-        """Only shapes in a folder can be relative to the project."""
-        if isinstance(source, dict):
-            return {k: shapes(v) for k, v in source.items()}
-        if isinstance(source, str) and source.startswith("skeletons://"):
-            return f"skeletons://{path / Path(source.removeprefix('skeletons://')).expanduser()}"
-        return source
-
-    if viewer := info.get("neuroglancer"):
-        info["neuroglancer"] = viewer = _with_files(viewer, absolute)
-        if "source" in viewer:
-            viewer["source"] = shapes(viewer["source"])
-    return info
+    return _with_files(info, absolute)
 
 
 def _read_table(file) -> pd.DataFrame:

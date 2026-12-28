@@ -239,15 +239,18 @@ take 9 s and 4.4 GB of memory, most of it for loading the connections.
 Done when: the optic lobe example (167,000 neurons) runs from edge files to `show()`
 without exceeding 8 GB of memory.
 
-It takes 3 minutes and 4.5 GB, so there was no need to count connections while reading the file.
+It takes 3 minutes and up to 5 GB, so there was no need to count connections while reading the file.
 
 What was learned:
 
-- Dendrograms join neurons at the top that have no neighbours in common. These joins are always
-  split now. Before, a few odd neurons there kept all types in one cluster. With default settings,
-  the 457 clusters of the optic lobes agree well with the known types (0.86, as adjusted Rand index).
+- Dendrograms join neurons at the top that have no neighbours in common. These joins are put at an
+  infinite height, so that they are cut in any case, also by other software.
+  Before, a few odd neurons there kept all types in one cluster. With default settings, the 457
+  clusters of the optic lobes agree well with the known types (0.86, as adjusted Rand index).
 - Ten neighbours per group are enough. For three test sets, clusters agreed with the types as well
   as with all distances.
+- When a project is overwritten, only files that cocoa wrote are deleted. If anything fails, the old
+  project is put back.
 
 ### 5. The other datasets, and removal of the old code
 

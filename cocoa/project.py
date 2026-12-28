@@ -14,10 +14,10 @@ import pandas as pd
 
 from .clusters import cut, cut_balanced, mark_unlinked
 from .features import Features, as_features
-from .ids import as_ids
+from .ids import as_ids, as_series
 from .neighbors import (
     METRICS, Neighbors, all_distances, as_neighbors, combine_features, combine_neighbors, find_neighbors,
-    linked_parts, rows_of, without,
+    from_0_to_1, linked_parts, rows_of, without,
 )
 
 __all__ = ["Project"]
@@ -151,7 +151,7 @@ class Project:
                 metric = "cosine"
             Z = knnect.ward(self.features[name].X, nb.indices, metric=metric)
         elif method == "average":
-            if metric == "euclidean" or nb.distances[nb.indices >= 0].max(initial=0) > 1:
+            if not from_0_to_1(nb):
                 raise ValueError("Average linkage needs distances from 0 to 1, so use cosine distances or Ward's method.")
             nb = without(nb, nb.distances >= 1)  # which means unrelated
             Z = knnect.average(nb.indices, nb.distances)
@@ -254,7 +254,7 @@ class Project:
         If all of them have features, similarities are averaged, and the next steps work as for
         any other features. Otherwise, distances to all known neighbours are averaged. Neurons
         that are not listed as neighbours count as unrelated, unless there are features. Neurons
-        without any features of one kind are compared by the others alone.
+        without any features of one kind count as less similar to those that have some.
 
         Args:
             names: What to combine.
@@ -262,19 +262,25 @@ class Project:
             weights: How much each counts. The same by default.
         """
         names = [names] if isinstance(names, str) else list(names)
-        if len(set(names)) < 2:
-            raise ValueError("Name at least two different things to combine.")
+        if len(set(names)) < max(len(names), 2):
+            raise ValueError("Name at least two different things to combine, and each of them once.")
         weights = np.ones(len(names)) if weights is None else np.asarray(weights, dtype=float)
         if weights.shape != (len(names),) or (weights < 0).any() or not weights.sum() > 0:
             raise ValueError("`weights` must have one positive number for each name.")
         weights = weights / weights.sum()
+        for n in names:
+            if n in self.features and (none := (self.features[n].X.getnnz(axis=1) == 0).sum()):
+                warnings.warn(
+                    f"{none:,} neurons have no {n!r} features, which makes them less similar to all that do.",
+                    stacklevel=2,
+                )
         of = "features" if all(n in self.features for n in names) else "neighbors"
         if of == "features":
             new = combine_features({n: self.features[n] for n in names}, weights)
         else:
             known = {n: self._neighbors(n) for n in names}
-            if wrong := [n for n, nb in known.items() if nb.metric == "euclidean"]:
-                raise ValueError(f"Distances must go from 0 to 1. Find neighbours of {wrong[0]!r} with cosine distances.")
+            if wrong := [n for n, nb in known.items() if not from_0_to_1(nb)]:
+                raise ValueError(f"Distances must go from 0 to 1, but those of {wrong[0]!r} do not. For features, use cosine distances.")
             new = combine_neighbors(known, self.features, weights)
         return self._put(name, new)._did("combine", name, names=names, of=of, weights=weights.tolist())
 
@@ -308,15 +314,14 @@ class Project:
 
         Args:
             which: A query such as "cluster == 5 and dataset == 'malecns'", IDs, or one True or
-                False for each neuron.
+                False for each neuron. Missing values count as False.
         """
         if isinstance(which, str):
             keep = self.table().reset_index(drop=True).query(which).index.to_numpy()
-        elif np.asarray(which).dtype == bool:
-            keep = np.asarray(which)
-            if keep.shape != (len(self),):
+        elif pd.api.types.infer_dtype(which := as_series(which), skipna=True) == "boolean":
+            if len(which) != len(self):
                 raise ValueError(f"Give True or False for each of the {len(self):,} neurons.")
-            keep = np.flatnonzero(keep)
+            keep = np.flatnonzero(which.eq(True).fillna(False).astype(bool))
         else:
             keep = np.flatnonzero(np.isin(self.neurons.id, as_ids(which)))
         if not len(keep):
@@ -361,8 +366,9 @@ class Project:
 
     def _store(self, kind, name, result):
         """Store a result, and remove what was made from the previous one."""
-        # New features take the place of anything with this name, also of neighbours alone
-        replaced = kind == "features" or name in getattr(self, kind)
+        # Neighbours can be missing, and then nothing here was made from them. New features take the
+        # place of anything with this name, and clusters can be from a dendrogram that was not saved
+        replaced = kind != "neighbors" or name in self.neighbors
         if replaced and (gone := self._remove_later(kind, name)):
             self._say(f"Removed what was made from the previous {kind} of {name!r}: {', '.join(gone)}")
         getattr(self, kind)[name] = result

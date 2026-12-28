@@ -2,6 +2,7 @@
 
 import io
 import json
+import shutil
 import urllib.error
 import urllib.request
 
@@ -112,7 +113,7 @@ def test_only_metrics_that_all_steps_can_use():
     with pytest.raises(ValueError, match="distances from 0 to 1"):
         p.build_dendrogram(method="average")
     p.add("nblast", neighbors=shape(p))
-    with pytest.raises(ValueError, match="Find neighbours of 'connectivity' with cosine"):
+    with pytest.raises(ValueError, match="those of 'connectivity' do not. For features, use cosine"):
         p.combine(["connectivity", "nblast"])
 
 
@@ -800,12 +801,47 @@ def test_files_for_the_viewer_come_along(full, tmp_path):
     }
     full.save(tmp_path / "p")
     (tmp_path / "p" / "map").mkdir()
+    (tmp_path / "p" / "swc").mkdir()
     (tmp_path / "p" / "map" / "index.parquet").touch()
     viewer = cc.open(tmp_path / "p").info["neuroglancer"]
     assert [open(t["file"]).read() for t in viewer["transforms"]] == ["x", "y"]
     assert viewer["source"] == {"x": f"skeletons://{tmp_path / 'p' / 'swc'}", "y": "precomputed://y"}
     assert viewer["parts"]["files"] == str(tmp_path / "p" / "map" / "{shard}.parquet")
     assert viewer["parts"]["index"] == str(tmp_path / "p" / "map" / "index.parquet")
+    # In its own folder, the project can still be moved
+    cc.open(tmp_path / "p").save(tmp_path / "p", overwrite=True)
+    viewer = json.loads((tmp_path / "p" / "info").read_text())["neuroglancer"]
+    assert viewer["source"]["x"] == "skeletons://swc"
+    assert viewer["parts"] == {"index": "map/index.parquet", "files": "map/{shard}.parquet"}
+    assert [t["file"] for t in viewer["transforms"]] == ["t.txt", "t_1.txt"]
+
+
+@pytest.mark.parametrize("source", ["skeletons://https://x.org/swc/", "precomputed://gs://x", "column"])
+def test_other_sources_of_shapes_stay(full, tmp_path, source):
+    full.info["neuroglancer"]["source"] = source
+    cc.open(full.save(tmp_path / "p") and tmp_path / "p").save(tmp_path / "q")
+    assert json.loads((tmp_path / "q" / "info").read_text())["neuroglancer"]["source"] == source
+
+
+def test_meshes_for_one_dataset_only(full, tmp_path):
+    full.info["neuroglancer"]["source"] = "precomputed://all"
+    full.save(tmp_path / "p", meshes={"y": "precomputed://y"})
+    source = cc.open(tmp_path / "p").info["neuroglancer"]["source"]
+    assert source == {"x": "precomputed://all", "y": "precomputed://y"}
+    full.info["neuroglancer"]["source"] = "label"
+    with pytest.raises(ValueError, match="given by the column 'label'"):
+        full.save(tmp_path / "q", meshes={"y": "precomputed://y"})
+
+
+def test_files_with_annotations_come_along(full, tmp_path):
+    (tmp_path / "ann.csv").write_text("id")
+    config = {"filepath": str(tmp_path / "ann.csv")}
+    full.info["meta"] = {"sources": {"x": {"backend": "CSV", "config": config}, "y": {"backend": "Clio"}}}
+    full.save(tmp_path / "p")
+    cc.open(tmp_path / "p").save(tmp_path / "q")
+    info = json.loads((tmp_path / "q" / "info").read_text())
+    assert info["meta"]["sources"]["x"]["config"]["filepath"] == "ann.csv"
+    assert (tmp_path / "q" / "ann.csv").read_text() == "id"
 
 
 def test_numbers_and_text_in_one_column(full, tmp_path):
@@ -832,3 +868,94 @@ def test_ids_are_not_features(tmp_path, kind):
     (tmp_path / "info").write_text(json.dumps(info | {"meta": "https://x.org/m.parquet"}))
     with pytest.raises(ValueError, match="Download https://x.org/m.parquet first"):
         cc.open(tmp_path)
+
+
+def others_project(folder, **info):
+    """As made by bigclust, with all distances."""
+    pd.DataFrame({"id": [1, 2], "label": ["a", "b"], "dataset": "x"}).to_parquet(folder / "meta.parquet")
+    pd.DataFrame({"x": [0.0, 1], "y": [2.0, 3]}).to_parquet(folder / "emb.parquet")
+    pd.DataFrame(np.eye(2)).to_parquet(folder / "dist.parquet")
+    (folder / "info").write_text(json.dumps({"meta": "meta.parquet", "embeddings": "emb.parquet"} | info))
+
+
+def test_files_that_cocoa_did_not_write_stay(tmp_path):
+    others_project(tmp_path, distances={"file": "dist.parquet", "type": "nblast"})
+    with pytest.warns(UserWarning, match="distances between all neurons in dist.parquet are not read"):
+        p = cc.open(tmp_path)
+    p.save(tmp_path, overwrite=True)
+    assert (tmp_path / "dist.parquet").exists()
+    assert cc.open(tmp_path).embeddings["embedding 1"].tolist() == [[0, 2], [1, 3]]
+
+
+@pytest.mark.parametrize("entry", ["emb.parquet", ["emb.parquet"], {"file": "emb.parquet"}])
+def test_older_ways_to_name_embeddings(tmp_path, entry):
+    others_project(tmp_path, embeddings=entry)
+    p = cc.open(tmp_path)
+    p.save(tmp_path, overwrite=True)
+    assert p.embeddings["embedding 1"].tolist() == [[0, 2], [1, 3]]
+
+
+@pytest.mark.parametrize("after", [0, 5, 12, None])
+def test_saving_that_stops_half_way_leaves_the_old_project(full, tmp_path, monkeypatch, after):
+    full.save(tmp_path / "p")
+    (tmp_path / "p" / "mine.txt").write_text("mine")
+    before = {f.name: f.read_bytes() for f in (tmp_path / "p").iterdir()}
+    move, calls = shutil.move, []
+
+    def stop(a, b):
+        calls.append(a)
+        last = a.name == "info" and a.parent != tmp_path / "p"
+        if len(calls) - 1 == after or (after is None and last):
+            monkeypatch.undo()
+            raise KeyboardInterrupt
+        return move(a, b)
+
+    new = full.subset(np.arange(120) < 30).add("size", features=np.ones((30, 1))).embed()
+    monkeypatch.setattr("cocoa.storage.shutil.move", stop)
+    with pytest.raises(KeyboardInterrupt):
+        new.save(tmp_path / "p", overwrite=True)
+    assert {f.name: f.read_bytes() for f in (tmp_path / "p").iterdir()} == before
+    assert [f.name for f in tmp_path.iterdir()] == ["p"]
+
+
+def test_columns_can_have_numbers_as_names(full, tmp_path):
+    full.neurons[0] = "x"
+    full.add("two", features=np.eye(120)[:, :2], columns=pd.DataFrame([["a", "b"], ["c", "d"]]))
+    full.save(tmp_path / "p")
+    assert cc.open(tmp_path / "p").features["two"].columns.to_numpy().tolist() == [["a", "b"], ["c", "d"]]
+
+
+# -------------------------------------------- found in the second review: results
+
+
+def test_combining_only_what_can_be_combined():
+    p = project()
+    indices, distances = shape(p)
+    p.add("n", neighbors=(indices, distances)).add("far", neighbors=(indices, distances + 50))
+    with pytest.raises(ValueError, match="must go from 0 to 1, but those of 'far'"):
+        p.combine(["n", "far"])
+    with pytest.raises(ValueError, match="each of them once"):
+        p.combine(["n", "n", "connectivity"], weights=[1, 2, 5])
+
+
+def test_clusters_of_a_dendrogram_that_is_missing():
+    p = project().cluster()
+    p.dendrograms.clear()
+    p.build_dendrogram(method="average")
+    assert not p.clusters
+
+
+def test_a_subset_by_a_column_with_gaps():
+    p = project()
+    p.neurons["class"] = np.array(["FC"] * 30 + [None] * 30 + ["PB"] * 60, dtype=object)
+    for mask in (p.neurons["class"].str.startswith("FC"), p.neurons["class"].astype("string").eq("FC")):
+        assert mask.isna().any() and p.subset(mask).neurons.id.tolist() == p.neurons.id[:30].tolist()
+    assert len(p.subset({100, 101})) == len(p.subset([100, 101])) == 2
+
+
+def test_places_that_are_listed_twice(tmp_path):
+    X = csr_matrix((np.ones(121), np.zeros(121, int), [0, 2, *range(3, 122)]), (120, 1))
+    p = project().add("size", features=X).embed("size")
+    p.save(tmp_path / "p")
+    assert cc.open(tmp_path / "p").features["size"].X.toarray()[:2, 0].tolist() == [2, 1]
+    assert X.nnz == 121  # the given table is as before
