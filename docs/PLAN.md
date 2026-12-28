@@ -272,8 +272,8 @@ and `requirements.txt`, `uv`, `ruff`, `pytest`, Zensical, and two GitHub workflo
 - A version tag publishes, after tests pass and if the tag matches the version. PyPI's
   trusted publishing is used, so no password is stored. An owner has to register the
   project and workflow on PyPI once.
-- PyPI refuses packages that depend on GitHub addresses. `tanglegram` and `clio-py` are
-  required that way today, but both are on PyPI now.
+- PyPI refuses packages that depend on GitHub addresses, so everything has to come from PyPI.
+  Check that the version there has what cocoa uses, and not only that the package exists.
 - Order: `knnect` and connecto have to be published before a cocoa that needs them.
 - The import name stays `cocoa` (see Risks).
 

@@ -3,7 +3,6 @@ import re
 import warnings
 
 import networkx as nx
-import tanglegram as tg
 import numpy as np
 import pandas as pd
 import scipy.cluster.hierarchy as sch
@@ -1792,7 +1791,7 @@ def bootstrap_prob(
     Z = sch.linkage(squareform(dists), method=method, metric=metric)
 
     # Generate the graph
-    G = tg.utils.linkage_to_graph(Z)
+    G = _linkage_to_graph(Z)
 
     # Construct a sparse boolean matrix where each row is a cluster and each column is an original observation
     # We will need dense matrices for the pairwise distance calculations but sparse matrices will make it
@@ -1824,7 +1823,7 @@ def bootstrap_prob(
                 )
 
                 # Generate the graph
-                G_boot = tg.utils.linkage_to_graph(Z_boot)
+                G_boot = _linkage_to_graph(Z_boot)
 
                 # Construct cluster x leaf matrix
                 cluster_mat_boot = _cluster_matrix(G_boot, data.shape[0], sparse=False)
@@ -1932,7 +1931,7 @@ def _bootstrap_prob_worker_parallel(sample_ix, metric, method, cluster_mat, leaf
     Z_boot = sch.linkage(squareform(dists_boot), method=method, metric=metric)
 
     # Generate the graph
-    G_boot = tg.utils.linkage_to_graph(Z_boot)
+    G_boot = _linkage_to_graph(Z_boot)
 
     # Construct cluster x leaf matrix
     cluster_mat_boot = _cluster_matrix(G_boot, data.shape[1], sparse=False)
@@ -2052,6 +2051,21 @@ def add_hinge_labels(R, Z, labels, ax=None, **text_kwargs):
         ax.text(x, y, label, **default_args)
 
 
+def _linkage_to_graph(Z):
+    """Turn a linkage into a directed graph that points from the root to the leafs.
+
+    Nodes are numbered as in the linkage. They have the attribute "is_original" (whether
+    they are leafs) and, if not, "distance" (the height of the merge).
+    """
+    n = len(Z) + 1
+    G = nx.DiGraph()
+    for i, (a, b, distance, _) in enumerate(Z, start=n):
+        G.add_edges_from([(i, int(a)), (i, int(b))])
+        G.nodes[i]["distance"] = distance
+    nx.set_node_attributes(G, {i: i < n for i in G.nodes}, name="is_original")
+    return G
+
+
 def map_linkage_to_dendrogram(R, Z):
     """Map linkage to coordinates dendrogram.
 
@@ -2094,7 +2108,7 @@ def map_linkage_to_dendrogram(R, Z):
         index2coord[leaf] = (5 + i * 10, 0)
 
     # Now we can simply use the linkage to find the rest
-    G_link = tg.utils.linkage_to_graph(Z)
+    G_link = _linkage_to_graph(Z)
     # root_link = max(G_link.nodes)
 
     # Go over the leaf nodes

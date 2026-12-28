@@ -34,7 +34,6 @@ dependencies = [
     "umap-learn",
     "neuprint-python",
     "networkx",
-    "tanglegram",
     "clio-py",
     "tqdm",
     "ipywidgets", # tqdm complains without it in notebooks
