@@ -15,13 +15,14 @@ edit_uri = "edit/main/docs/"
 nav = [
   { "Getting started" = "index.md" },
   { "Concepts" = "concepts.md" },
+  { "Recipes" = "recipes.md" },
   { "Reference" = "reference.md" },
   { "Plan" = "PLAN.md" },
 ]
 
 [project.theme]
-logo = "_static/cocoa.svg"
-favicon = "_static/cocoa.svg"
+logo = "_static/mug.svg"
+favicon = "_static/mug.svg"
 language = "en"
 features = [
   "content.action.edit",

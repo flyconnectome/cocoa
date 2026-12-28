@@ -29,44 +29,12 @@ computation (`knnect`, the new Rust library).
 | Python | 3.11 or newer, because connecto needs it |
 | Tests | Run automatically on every push and pull request, from phase 0 |
 | Documentation | Minimal, on GitHub Pages |
-| Package | On PyPI as `comparative-connectomics`, since `cocoa` is reserved there |
+| Package | On PyPI as `cocoa-connectomics`, since `cocoa` is reserved there |
 
 ## Interface
 
-```python
-import cocoa as cc
-import connecto as co
-
-# 1. Choose neurons
-fw   = cc.Neurons(co.FlyWire(), "superclass:central", edges="flywire.feather")
-mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic")     # edges via connecto
-
-# 2. Align: rows are neurons, columns are shared labels
-p = cc.align(fw, mcns, split_by="side")
-
-# 3. Compute. Each call stores a named result and returns the project
-p.find_neighbors(k=10, per="dataset")
-p.embed()
-p.build_dendrogram()
-p.cluster(balance="proportional")
-
-# 4. Look at it
-p.table()                  # one row per neuron: annotations, clusters, quality
-p.show()                   # opens bigclust
-p.save("central_brain")    # a bigclust project; cc.open() reads it back
-```
-
-One dataset, several kinds of data (the fish2 workflow):
-
-```python
-fish = cc.Neurons(co.Fish2(), "status:Traced", edges="fish2_edges.feather", labels=my_types)
-p = cc.align(fish)                                  # one dataset is allowed
-p.add("2hop", features=cc.two_hop(fish.edges, keep=200))
-p.add("nblast", neighbors=nblast_knn)               # neighbours only, no features
-p.embed("nblast")
-p.embed("connectivity", init="nblast")              # layouts that can be compared
-p.combine(["connectivity", "nblast"], name="both")
-```
+Neurons are chosen from datasets, aligned into a `Project`, and every further step stores a named
+result in it. [Recipes](recipes.md) shows all of it.
 
 Rules:
 
@@ -94,8 +62,8 @@ Rust         neighbours, UMAP, dendrogram, 2-hop         knows nothing about neu
 | Edges | A plain table: `pre, post, weight`, optionally `roi` |
 | Labels | A plain table: `dataset, id, label, source, vocabulary` |
 | `Features` | Sparse matrix, plus what each column means |
-| `Neighbors` | Two arrays: indices and distances |
-| `Dendrogram` | SciPy linkage, plus the leaf order |
+| `Neighbors` | Two arrays, indices and distances, and the metric |
+| Dendrogram | A plain array: the linkage as in SciPy. Neurons that nothing links are joined at an infinite height |
 
 Rows are identified by **(dataset, id)**, since body IDs repeat between datasets.
 
@@ -260,17 +228,29 @@ take 9 s and 4.4 GB of memory, most of it for loading the connections.
 
 ### 4. Project
 
-- [ ] `find_neighbors`, `embed`, `build_dendrogram`, `cluster`, `combine`, `add`, `table`.
-- [ ] Balance rules (`EqualBalance`, `ProportionalBalance`) carried over.
-- [ ] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
-- [ ] Count connections while reading the file, instead of loading all of them first. A trial
-  needed 1 to 2 GB instead of 7. For `edges="file"`, connecto has to offer its file in parts.
-  Add up parts of several million rows, as small ones are slow.
-- [ ] `save`, `cc.open`, `show`.
-- [ ] First pre-release on PyPI (`1.0.0a1`).
+- [x] `find_neighbors`, `embed`, `build_dendrogram`, `cluster`, `combine`, `add`, `table`.
+- [x] Balance rules (`EqualBalance`, `ProportionalBalance`) carried over. They give the recorded
+  clusters.
+- [x] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
+- [x] `save`, `cc.open`, `show`. Both bigclust and its website ignore entries of `info` that they
+  do not know, so dendrograms and history are in the same folder.
+- [ ] First pre-release on PyPI (`1.0.0a1`). Prepared and registered on PyPI.
 
 Done when: the optic lobe example (167,000 neurons) runs from edge files to `show()`
 without exceeding 8 GB of memory.
+
+It takes 3 minutes and up to 5 GB, so there was no need to count connections while reading the file.
+
+What was learned:
+
+- Dendrograms join neurons at the top that have no neighbours in common. These joins are put at an
+  infinite height, so that they are cut in any case, also by other software.
+  Before, a few odd neurons there kept all types in one cluster. With default settings, the 457
+  clusters of the optic lobes agree well with the known types (0.86, as adjusted Rand index).
+- Ten neighbours per group are enough. For three test sets, clusters agreed with the types as well
+  as with all distances.
+- When a project is overwritten, only files that cocoa wrote are deleted. If anything fails, the old
+  project is put back.
 
 ### 5. The other datasets, and removal of the old code
 
@@ -322,10 +302,10 @@ and `requirements.txt`, `uv`, `ruff`, `pytest`, Zensical, and two GitHub workflo
 ## bigclust
 
 Projects use bigclust's format as it is. Results it does not know, such as dendrograms and
-history, go into extra files named in `info`. Before relying on this, check that the desktop
-app and the website both ignore unknown entries.
+history, go into extra files named in `info`. The desktop app and the website both ignore
+these entries.
 
-- `save()` writes features sparsely, a few columns at a time. The full table is never built.
+- `save()` writes features in parts, some rows at a time. The full table is never built.
 - `cc.open()` reads clusters and annotations that were saved in bigclust.
 - `show()` serves the website and the project from the same local address. The website
   already opens projects from a link.

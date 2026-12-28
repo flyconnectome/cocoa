@@ -5,8 +5,8 @@ connected with, which works across datasets as long as they share names for some
 
 !!! warning "Under construction"
 
-    These pages describe version 1.0, which is not finished: neurons can be aligned, but not
-    clustered yet. See [the plan](PLAN.md). For work that has to run today, install
+    These pages describe version 1.0, which is not finished: only hemibrain and the male CNS are
+    fully supported so far. See [the plan](PLAN.md). For work that has to run today, install
     [the latest release](https://github.com/flyconnectome/cocoa/releases), which is used differently.
 
 ## Installation
@@ -35,8 +35,8 @@ p = cc.align(hb, mcns, split_by="side")
 
 ```
 <Project: 254 neurons of hemibrain_right (61), hemibrain_left (63), malecns_left (65), malecns_right (65)
-  connectivity: <Features: 254 neurons x 622 columns, 17.5% filled>>
-  covering 71% of the neurons' synapses on average
+  features: connectivity <Features: 254 neurons x 622 columns, 17.5% filled>>
+The features cover 71% of the neurons' synapses on average
 ```
 
 `p.neurons` has one row per neuron:
@@ -59,6 +59,30 @@ f.X          # 254 x 622 sparse matrix
 f.columns    # direction ("upstream" or "downstream") and label of the partners
 ```
 
+## Finding types
+
+```python
+p.embed()        # a map on which similar neurons are close
+p.cluster()      # clusters with neurons from all four groups
+p.table()        # one row per neuron, with its cluster
+```
+
+Both need the most similar neurons of each neuron, which are found first. `cluster` also builds a
+dendrogram, and cuts it into clusters that are as small as possible while they still have a
+balanced mix of neurons from all groups.
+
+## Looking at the result
+
+```python
+p.show()         # opens bigclust in the browser
+p.save("fc1")    # a folder, for later or for others
+```
+
+[bigclust](https://flyconnectome.github.io/bigclust-web/) shows the map together with the shapes
+of the neurons. `show` serves the project to your own computer only, and nothing is uploaded.
+`cc.open("fc1")` opens a saved project again, with clusters that you made in bigclust, and
+`cc.show("fc1")` shows it.
+
 ## More neurons
 
 Servers are quick for up to a few thousand neurons. Beyond that, use the file with all connections
@@ -67,6 +91,9 @@ that comes with the dataset. It is downloaded once:
 ```python
 mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")   # 1.1 GB
 ```
+
+The optic lobes of FlyWire and the male CNS, 167,000 neurons, take 3 minutes and 4.5 GB of memory
+on a laptop.
 
 For hemibrain, the file only has connections between traced neurons. `cn_frac` is higher as a
 result, because fragments of neurons do not count as partners.

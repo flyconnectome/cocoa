@@ -12,9 +12,14 @@ from .compare import *
 from .mappers import SimpleMapper, GraphMapper
 
 # The new interface, see docs/PLAN.md. Its GraphMapper is in cocoa.mapping, until the old one goes.
-from .alignment import Features, Project, align
+from .alignment import align
 from .edges import read_edges
+from .features import Features
 from .labels import RECIPES, Recipe, make_labels
+from .neighbors import Neighbors, two_hop
 from .neurons import Neurons
+from .project import Project
+from .storage import open
+from .viewer import show
 
 
