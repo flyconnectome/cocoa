@@ -128,9 +128,10 @@ def test_strict_mapping_compares_within_a_vocabulary():
     assert mapped(table, strict=True) == {"a1": "a:X", "b1": "a:X"}
 
 
-def test_strict_compound_labels_keep_their_vocabulary():
-    table = labels(a={1: "PS009"}, b={1: "PS008,PS009"}).assign(vocabulary="a")
-    assert mapped(table, strict=True, names="first") == {"a1": "a:PS009", "b1": "a:PS009"}
+@pytest.mark.parametrize("vocabulary", ["a", "flywire-production"])
+def test_strict_compound_labels_keep_their_vocabulary(vocabulary):
+    table = labels(a={1: "PS009"}, b={1: "PS008,PS009"}).assign(vocabulary=vocabulary)
+    assert mapped(table, strict=True) == dict.fromkeys(["a1", "b1"], f"{vocabulary}:PS009")
 
 
 def test_synonyms_and_excluded_labels():
@@ -147,11 +148,6 @@ def test_strict_mapping_heeds_the_other_settings():
     settings = {"synonyms": {"Giant Fiber": "DNp01"}, "exclude": "KC", "keep": "T"}
     found = mapped(table, strict=True, **settings)
     assert found == {"a1": "a:Giant Fiber", "b1": "a:Giant Fiber", "a3": "a:T"}
-
-
-def test_strict_mapping_with_a_hyphen_in_the_vocabulary():
-    table = labels(a={1: "PS009"}, b={1: "PS008,PS009"}).assign(vocabulary="flywire-production")
-    assert set(mapped(table, strict=True)) == {"a1", "b1"}
 
 
 def test_matches_through_other_neurons():
@@ -298,15 +294,19 @@ def test_neurons_from_connecto():
     assert len(cc.Neurons(ds, [1], edges="file").edges) and ds.asked[-1]["via"] == "file"
 
 
-@pytest.mark.parametrize("columns", [["type", "name"], ["name", "type"]])
-def test_types_are_not_overwritten(columns):
-    """connecto would put the first column of the recipe into `type`."""
+@pytest.mark.parametrize("columns, fields", [
+    (cc.Recipe({"type": "x", "name": "y"}), {"type": ("type",)}),
+    (cc.Recipe({"name": "y", "type": "x"}), {"type": ("type",)}),
+    (["name", "type"], None),
+])
+def test_where_types_come_from(columns, fields):
+    """Recipes need the original column, and users expect what connecto shows them."""
     ds = FakeDataset()
     ds.get = lambda **kwargs: ds.asked.append(kwargs["fields"]) or pd.DataFrame(
         {"id": [1], "type": ["T"], "name": ["N"]}
     )
     assert set(cc.Neurons(ds, [1], labels=columns).labels.label) == {"T", "N"}
-    assert ds.asked == [{"type": ("type",)}]
+    assert ds.asked == [fields]
 
 
 @pytest.mark.parametrize("partners, warned", [("all", 1), ("traced neurons", 0)])

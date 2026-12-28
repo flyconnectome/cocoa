@@ -53,13 +53,13 @@ class Neurons:
     def __init__(
         self,
         dataset: "connecto.Dataset | str",
-        neurons: "str | int | Iterable[int] | None" = None,
+        neurons: str | int | Iterable[int] | None = None,
         *,
-        edges: "str | Path | pd.DataFrame" = "server",
-        labels: "str | list[str] | Recipe | Mapping | pd.DataFrame | None" = None,
+        edges: str | Path | pd.DataFrame = "server",
+        labels: str | list[str] | Recipe | Mapping | pd.DataFrame | None = None,
         annotations: pd.DataFrame | None = None,
         name: str | None = None,
-        rois: "str | Iterable[str] | None" = None,
+        rois: str | Iterable[str] | None = None,
         by_roi: bool = False,
     ):
         self.source = None if isinstance(dataset, str) else dataset
@@ -105,8 +105,9 @@ class Neurons:
                 "dataset of connecto."
             )
         fields = None
-        if self.recipe and "type" in self.recipe.columns:
-            # connecto fills gaps in it from other columns, but those are labels of their own
+        by_name = isinstance(self._labels, (str, list, tuple))  # means the column as connecto has it
+        if self.recipe and "type" in self.recipe.columns and not by_name:
+            # connecto fills gaps in it from other columns, which are labels of their own here
             fields = {"type": ("type",)}
         return self.source.annotations.get(fields=fields, verbose=False)
 
@@ -143,11 +144,10 @@ class Neurons:
             )
 
         ids = pd.Index(self.ids)
-        found = np.zeros(len(ids) + 1, dtype=bool)  # the last is for others, which have index -1
+        found = np.zeros(len(ids), dtype=bool)
         for part in slices(edges):
-            for column in ("pre", "post"):
-                found[ids.get_indexer(part[column])] = True
-        missing = (~found[:-1]).sum()
+            found |= ids.isin(part.pre) | ids.isin(part.post)
+        missing = (~found).sum()
         if missing == len(ids):
             raise ValueError(
                 f"None of the {missing:,} neurons in {self.name!r} have connections. Are the IDs "

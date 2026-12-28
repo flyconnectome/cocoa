@@ -107,24 +107,26 @@ def _plain(column) -> str:
 
 def _group_labels(annotations: pd.DataFrame, prefix: str) -> dict[str, pd.Series]:
     """Labels such as "mcns_group_10063" for neurons that were grouped but not named."""
-    ids = annotations["id"]
+    ids = annotations["id"].astype("Int64")
     parts = {}
     if "group" in annotations:
-        parts["group"] = annotations["group"].astype("Int64")
+        parts["group"] = annotations["group"]
     if "instance" in annotations:
         # Others are "(type)_L", for a tentative type, or "type_L"
-        number = annotations["instance"].astype("string").str.extract(r"^([0-9]+)_[LRM]$")[0]
-        parts["instance"] = number.astype("Int64")
+        parts["instance"] = (
+            annotations["instance"].astype("string").str.extract(r"^([0-9]+)_[LRM]$")[0]
+        )
 
     for kind, groups in parts.items():
+        groups = groups.astype("Int64")
         # The neuron that gives a group its name is often not marked as a member
-        groups = groups.where(groups.notna() | ~ids.isin(groups.dropna()), ids.astype("Int64"))
+        groups = groups.fillna(ids.where(ids.isin(groups.dropna())))
         # Alone in a group means that nobody knows what it belongs to. On the midline, there
         # is no partner on the other side to expect.
-        alone = ~groups.duplicated(keep=False)
+        known = groups.duplicated(keep=False)
         if "side" in annotations:
-            alone &= (annotations["side"] != "center").fillna(True)
-        parts[kind] = (f"{prefix}_{kind}_" + groups.astype("string")).where(~alone)
+            known |= (annotations["side"] == "center").fillna(False)
+        parts[kind] = (f"{prefix}_{kind}_" + groups.astype("string")).where(known)
     return parts
 
 

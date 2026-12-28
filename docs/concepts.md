@@ -19,7 +19,7 @@ and the male CNS. For others, or to change it, say so:
 
 ```python
 cc.Neurons(ds, labels="type")                         # one column of the annotations
-cc.Neurons(ds, labels=["cell_type", "super_type"])    # several, most specific first
+cc.Neurons(ds, labels=["cell_type", "synonym"])       # several, most specific first
 cc.Neurons(ds, labels={123: "MBON01", 456: "MBON02"}) # by neuron
 cc.Neurons(ds, labels=table)                          # columns: id, label
 ```
@@ -38,6 +38,9 @@ hemibrain 2  ──  PS009  ──┘
 Neurons that are connected this way belong together, here all three. They are then split into groups
 that are as small as possible, as long as each has neurons of all datasets and their proportions
 stay similar. So if both datasets tell PS008 from PS009, these stay apart.
+
+Leave out labels that are much broader than a type, such as classes. They tie many types together,
+which takes long to separate again.
 
 Neurons that are left without a counterpart have no shared label. They can still be compared, by
 their partners, but do not count as partners themselves.

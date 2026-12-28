@@ -259,6 +259,7 @@ take 9 s and 4.4 GB of memory, most of it for loading the connections.
 - [ ] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
 - [ ] Count connections while reading the file, instead of loading all of them first. A trial
   needed 1 to 2 GB instead of 7. For `edges="file"`, connecto has to offer its file in parts.
+  Add up parts of several million rows, as small ones are slow.
 - [ ] `save`, `cc.open`, `show`.
 - [ ] First pre-release on PyPI (`1.0.0a1`).
 
@@ -267,7 +268,9 @@ without exceeding 8 GB of memory.
 
 ### 5. The other datasets, and removal of the old code
 
-- [ ] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`.
+- [ ] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`. Columns need alternative
+  names, as each source of annotations has its own: FlyWire's types are in `type` on neuPrint and
+  in `cell_type` on GitHub.
 - [ ] Remove the old modules and requirements (fafbseg, scikit-network, umap-learn, ...).
 - [ ] Rewrite the example notebooks. BANC is the example of an alignment in progress.
 - [ ] Complete the documentation.

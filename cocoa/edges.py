@@ -65,8 +65,7 @@ def read_edges(
     if (rois is not None or by_roi) and not found["roi"]:
         raise ValueError(f"{what} does not say in which neuropil synapses are.")
 
-    columns = {n: pads.field(found[n]) for n in ("pre", "post")}
-    columns = {n: c.cast(pa.int64()) for n, c in columns.items()}
+    columns = {n: pads.field(found[n]).cast(pa.int64()) for n in ("pre", "post")}
     keep = columns["pre"] != columns["post"]
     if ids is not None:
         ids = pa.array(np.asarray(ids, dtype=np.int64))

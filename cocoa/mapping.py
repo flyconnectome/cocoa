@@ -156,8 +156,7 @@ class GraphMapper:
         # In a fixed order, as ties are decided by it, too
         edges = edges.groupby(["a", "b"], as_index=False).weight.sum()
 
-        G = nx.Graph()
-        G.add_weighted_edges_from(edges.itertuples(index=False, name=None))
+        G = nx.from_pandas_edgelist(edges, "a", "b", "weight")
         nx.set_node_attributes(G, groups[["dataset", "size"]].to_dict("index"))
         self._add_synonyms(G, labels.prefix.unique())
         return neurons[["dataset", "id", "group"]], G
