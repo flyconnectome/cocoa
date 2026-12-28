@@ -5,7 +5,7 @@ import warnings
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from pathlib import Path
 
 import knnect
@@ -72,6 +72,7 @@ class Project:
     """
 
     neurons: pd.DataFrame
+    _: KW_ONLY
     features: dict[str, Features] = field(default_factory=dict)
     mapping: pd.DataFrame | None = None
     neighbors: dict[str, Neighbors] = field(default_factory=dict)
@@ -329,8 +330,8 @@ class Project:
         own = {name: nb for name, nb in self.neighbors.items() if name not in self.features}
         return Project(
             self.neurons.iloc[keep].reset_index(drop=True),
-            {name: f.rows(keep) for name, f in self.features.items()},
-            self.mapping,
+            features={name: f.rows(keep) for name, f in self.features.items()},
+            mapping=self.mapping,
             neighbors={name: rows_of(nb, keep) for name, nb in own.items()},
             history=[*self.history, {"step": "subset", "of": len(self), "neurons": len(keep)}],
             info=copy.deepcopy(self.info),

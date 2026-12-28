@@ -3,11 +3,10 @@
 cocoa compares neurons between connectomes. It describes each neuron by the cell types that it is
 connected with, which works across datasets as long as they share names for some of their neurons.
 
-!!! warning "Under construction"
+!!! note "Version 1.0"
 
-    These pages describe version 1.0, which is not finished: only hemibrain and the male CNS are
-    fully supported so far. See [the plan](PLAN.md). For work that has to run today, install
-    [the latest release](https://github.com/flyconnectome/cocoa/releases), which is used differently.
+    These pages describe version 1.0, which is not released yet. It is used differently from 0.3:
+    see [Coming from version 0.3](migration.md).
 
 ## Installation
 
@@ -83,20 +82,25 @@ of the neurons. `show` serves the project to your own computer only, and nothing
 `cc.open("fc1")` opens a saved project again, with clusters that you made in bigclust, and
 `cc.show("fc1")` shows it.
 
+Further examples are in the
+[notebooks](https://github.com/flyconnectome/cocoa/tree/main/examples) of the repository.
+
 ## More neurons
 
-Servers are quick for up to a few thousand neurons. Beyond that, use the file with all connections
+neuPrint is quick for up to a few thousand neurons. Beyond that, use the file with all connections
 that comes with the dataset. It is downloaded once:
 
 ```python
 mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")   # 1.1 GB
 ```
 
-The optic lobes of FlyWire and the male CNS, 167,000 neurons, take 3 minutes and 4.5 GB of memory
+The optic lobes of FlyWire and the male CNS, 167,000 neurons, take 3 minutes and 5 GB of memory
 on a laptop.
 
 For hemibrain, the file only has connections between traced neurons. `cn_frac` is higher as a
 result, because fragments of neurons do not count as partners.
+
+[Datasets](datasets.md) says which of them have such a file.
 
 ## Your own data
 

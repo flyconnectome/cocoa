@@ -34,7 +34,7 @@ computation (`knnect`, the new Rust library).
 ## Interface
 
 Neurons are chosen from datasets, aligned into a `Project`, and every further step stores a named
-result in it. [Recipes](recipes.md) shows all of it.
+result in it. [Examples](recipes.md) shows all of it.
 
 Rules:
 
@@ -146,7 +146,7 @@ Each phase ends with something that works. Phases 1 and 2 are independent of eac
   [v0.3.0](https://github.com/flyconnectome/cocoa/releases/tag/v0.3.0) (also tagged `pre-rework`).
 - [x] Record results of today's cocoa on small fixed data, as a reference: mappings, feature
   matrix, clusters. 1,120 neurons of 24 hemibrain types and their maleCNS counterparts, chosen
-  to cover the different ways in which labels match. See `tools/make_reference.py`.
+  to cover the different ways in which labels match. See `tests/reference_data.py`.
 - [x] Make the mapping reproducible. Labels of about 20 neurons changed between sessions.
   Ties are now decided by the neurons involved, not by dataset names or unrelated neurons.
   They remain arbitrary: 28 of 414 groups between hemibrain and maleCNS could equally well
@@ -202,8 +202,7 @@ maintainers.
 
 - [x] `Neurons`, `Features`, `align`. Edges and labels are plain tables, as a wrapper added nothing.
 - [x] Recipes for hemibrain and maleCNS.
-- [x] `GraphMapper` working from a table of labels. It is `cocoa.mapping.GraphMapper` until the
-  old one goes in phase 5.
+- [x] `GraphMapper` working from a table of labels.
 - [x] First documentation pages. They are published once GitHub Pages is switched on.
 
 Done when: results match the reference from phase 0, or each difference is explained.
@@ -254,13 +253,24 @@ What was learned:
 
 ### 5. The other datasets, and removal of the old code
 
-- [ ] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`. Columns need alternative
+- [x] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`. Columns need alternative
   names, as each source of annotations has its own: FlyWire's types are in `type` on neuPrint and
   in `cell_type` on GitHub.
-- [ ] Remove the old modules and requirements (fafbseg, scikit-network, umap-learn, ...).
-- [ ] Rewrite the example notebooks. BANC is the example of an alignment in progress.
-- [ ] Complete the documentation.
+- [x] Remove the old modules and requirements (fafbseg, scikit-network, umap-learn, ...).
+- [x] Rewrite the example notebooks. BANC is the example of an alignment in progress.
+- [x] Complete the documentation.
 - [ ] Release 1.0 on GitHub and PyPI.
+
+What was learned:
+
+- BANC has the names of matching types in four other datasets. Using them, and not only its own types,
+  gives a shared label to 93% instead of 81% of the neurons matched with MANC, and to 96% instead of 91%
+  of those matched with FlyWire. The label is the same for 98 to 99% of these pairs.
+- A few neurons with contradictory names tied up to 61% of the neurons of the male CNS, MANC and BANC
+  together under labels with more than ten types. Ignoring names that do not fit the type of a neuron
+  (`min_share`) brings this down to 0.6%. In the reference data, it changes one of 53,641 neurons.
+- A shared label needs neurons of *all* datasets. FlyWire, the male CNS and BANC together therefore lose
+  the nerve cord. Whether labels that only some datasets can have should count is open.
 
 ### 6. Return of the parked parts
 
@@ -283,9 +293,9 @@ and `requirements.txt`, `uv`, `ruff`, `pytest`, Zensical, and two GitHub workflo
 
 **Documentation**, at `flyconnectome.github.io/cocoa`
 
-- Four pages: getting started, concepts (labels, alignment, balance rules), recipes, and
-  the reference, which is made from the docstrings.
-- The recipes page covers the whole interface compactly, so that it can be handed to an LLM.
+- Pages: getting started, concepts (labels, alignment, balance rules), datasets, examples,
+  coming from version 0.3, and the reference, which is made from the docstrings.
+- The examples page covers the whole interface compactly, so that it can be handed to an LLM.
 - Built on pull requests, published from `main`. Broken links fail the build.
 - GitHub Pages has to be switched on for the repository once.
 

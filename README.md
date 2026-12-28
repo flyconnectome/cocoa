@@ -2,171 +2,65 @@
 
 # cocoa
 
-`cocoa` is a Python library for **co**mparative **co**nnectomics **a**nalyses.
+`cocoa` is a Python library for **co**mparative **co**nnectomics **a**nalyses. It compares neurons of
+several connectomes by the cell types that they are connected with, finds the types that the datasets
+have in common, and shows the result in [bigclust](https://flyconnectome.github.io/bigclust-web/).
 
-It implements various dataset-agnostic as well as dataset-specific methods
-for matching, connectivity, co-clustering and cell typing.
+```python
+import cocoa as cc
+import connecto as co
 
-Currently implemented are:
+fw = cc.Neurons(co.FlyWire(), "/FC1.*")
+hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
 
-1. [FlyWire](https://flywire.ai)
-2. [hemibrain](https://neuprint.janelia.org/?dataset=hemibrain%3Av1.2.1&qt=findneurons)
-3. [MANC](https://neuprint.janelia.org/?dataset=manc%3Av1.2.3&qt=findneurons)
-4. [male CNS](https://neuprint.janelia.org/?dataset=male-cns%3Av0.9&qt=findneurons)
+p = cc.align(fw, hb, split_by="side")    # one table with columns that mean the same in both
+p.embed().cluster()                      # a map, and clusters with neurons of both datasets
+p.table()                                # one row per neuron
+p.show()                                 # in the browser
+```
 
-On the TO-DO list:
-- female adult nerve cord (FANC)
-- brain and nerve cord (BANC)
+It works for whole brains, too: the optic lobes of FlyWire and the male CNS, 167,000 neurons, take 3
+minutes and 5 GB of memory on a laptop.
 
-Feel free to open an Issue or a PR if you want a specific dataset added.
+There are recipes for hemibrain, FlyWire, the male CNS, MANC, BANC and Aedes. Any other dataset works if
+you say where its labels are.
 
 ## Install
 
 ```bash
-pip3 install git+https://github.com/flyconnectome/cocoa.git@v0.3.1 -U
+pip install git+https://github.com/flyconnectome/cocoa.git
 ```
 
-This is the latest release. `main` is being reworked into version 1.0, which will change how
-`cocoa` is used: see [the plan](docs/PLAN.md).
+This is version 1.0, which is not released yet. The latest release is
+[0.3.1](https://github.com/flyconnectome/cocoa/releases/tag/v0.3.1), which is
+[used differently](https://flyconnectome.github.io/cocoa/migration/).
 
-### Other requirements
-
-All dependencies should be installed automatically. However, to use the
-pre-define datasets you will need to set a couple environment variables and
-secrets:
-1. To use the neuPrint datasets (hemibrain, MANC and maleCNS) you need to set your
-   API token as `NEUPRINT_APPLICATION_CREDENTIALS`
-   (see [neuprint-python](https://github.com/connectome-neuprint/neuprint-python))
-2. To use the CAVE/chunkedgraph datasets (FlyWire, FANC) you need to have your
-   CAVE token set (see [fafbseg](https://fafbseg-py.readthedocs.io/en/latest/source/tutorials/flywire_setup.html))
-3. _For internal use only_: if you want to use the live annotations from flytable
-   make sure to set the `SEATABLE_SERVER` and `SEATABLE_TOKEN` environment variables
-   (see [sea-serpent](https://github.com/schlegelp/sea-serpent))
-
-## Core concepts
-
-The main concept in `cocoa` is that of a `DataSet`. A `DataSet` represents
-a collection of neurons from a specific source (e.g. FlyWire or hemibrain),
-and provides methods to fetch annotations and connectivity.
-
-While you can use `cocoa` to run clusterings on just a single dataset,
-its real power lies in co-clustering neurons from multiple datasets. To do
-this, it auto-magically computes mappings between neurons from different
-datasets based on available labels. These labels are then used to
-generate a joint connectivity vector from which we can compute pairwise
-distances.
-
-## Examples
-
-```Python
->>> import cocoa as cc
->>> # Define the sets of neurons to co-cluster
->>> hb = cc.Hemibrain(label='hemibrain',
-...                   ).add_neurons(['SLP001', 'SLP003'])
->>> fwl = cc.FlyWire(label='FlyWire_left',
-...                  materialization=783,
-...                  ).add_neurons(['SLP001', 'SLP003'], sides='left')
->>> fwr = cc.FlyWire(label='FlyWire_right',
-...                  materialization=783,
-...                  ).add_neurons(['SLP001', 'SLP003'], sides='right')
->>> # Combine into a clustering and co-cluster
->>> cl = cc.Clustering([hb, fwl, fwr]).compile()
->>> # The clustering `cl` contains the results of the clustering.
->>> # The joint connectivity vector:
->>> cl.vect_
-                   downstream                          ... upstream
-                      LHAV1b1 LHPV4g1 LHAV5e1 LHAV1b3  ...    CL018 CL077 SLP202 LC9
-294437347                   0       0       1       0  ...        0     0      0   0
-543692985                   0       0       0       4  ...        0     6      0   1
-720575940617091414          0       0       1       0  ...        0     0      0   0
-720575940623050334          0       0       0       2  ...        1     1      0   0
-720575940627960442          0       0       1       0  ...        0     0      1   0
-720575940628895750          1       4       0       3  ...        0     5      0   0
->>> # The pairwise (cosine) distances:
->>> cl.dists_
-                    SLP001_hemibrain  ...  SLP003_FlyWire_right
-294437347                   0.000000  ...              0.990616
-543692985                   0.988929  ...              0.092726
-720575940617091414          0.141363  ...              0.994823
-720575940623050334          0.993146  ...              0.046200
-720575940627960442          0.218134  ...              0.992618
-720575940628895750          0.990616  ...              0.000000
->>> # It also provides some useful methods to work with the data
->>> table = cl.to_table(clusters=cl.extract_homogeneous_clusters())
->>> table
-                   id   label        dataset  cn_frac_used  dend_ix  cluster
-0           543692985  SLP003      hemibrain      0.503151        0        0
-1  720575940623050334  SLP003   FlyWire_left      0.541004        1        0
-2  720575940628895750  SLP003  FlyWire_right      0.545074        2        0
-3           294437347  SLP001      hemibrain      0.308048        3        1
-4  720575940617091414  SLP001   FlyWire_left      0.375770        4        1
-5  720575940627960442  SLP001  FlyWire_right      0.328080        5        1
->>> # See also `cl.plot_clustermap` for a quick visualization
-```
-
-Alternatively, you can also use the `generate_clustering` helper function.
-That may be enough in cases where you don't need fine-grained control.
-
-```Python
->>> cl = cc.generate_clustering(
-...            fw=['SLP001', 'SLP002'],
-...            hb=['SLP001', 'SLP002']
-...         ).compile()
-```
+Data is fetched by [connecto](https://schlegelp.github.io/connecto/), which explains
+[how to log in](https://schlegelp.github.io/connecto/get-started/credentials/) to the servers of each
+dataset.
 
 ## Documentation
 
-`cocoa` does not yet have a dedicated documentation but we provide a number of
-[examples/](examples/) that show how to use the library for various tasks:
+- [Getting started](https://flyconnectome.github.io/cocoa/)
+- [Concepts](https://flyconnectome.github.io/cocoa/concepts/): how neurons are matched and clusters found
+- [Datasets](https://flyconnectome.github.io/cocoa/datasets/)
+- [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
+- [Reference](https://flyconnectome.github.io/cocoa/reference/)
 
-- `0_flywire_hemibrain_FC1-3.ipynb`: demonstrates co-clustering for a small group of neurons, including visualization of the results
-- `1_malecns_flywire_mapping.ipynb`: show how to use `cocoa` to generate mappings between neurons from different datasets
-- `2_malecns_flywire_optic_lobes.ipynb`: demonstrates a large-scale (~160k neurons) co-clustering between two datasets
+Notebooks with results are in [examples/](examples/):
 
-In addition, all functions/classes have extensive docstrings:
+- [`0_flywire_hemibrain_FC1-3`](examples/0_flywire_hemibrain_FC1-3.ipynb): a small group of neurons
+- [`1_malecns_flywire_mapping`](examples/1_malecns_flywire_mapping.ipynb): which types of two datasets match
+- [`2_malecns_flywire_optic_lobes`](examples/2_malecns_flywire_optic_lobes.ipynb): 167,000 neurons
+- [`3_banc_malecns`](examples/3_banc_malecns.ipynb): a dataset that is still being annotated
 
-```python
->>> help(cc.Clustering.compile)
-cc.Clustering.compile(
-    self,
-    join='outer',
-    metric='cosine',
-    mapper=<class 'cocoa.mappers.GraphMapper'>,
-    force_recompile=False,
-    exclude_labels=None,
-    include_labels=None,
-    ignore_unlabeled=True,
-    cn_frac_threshold=None,
-    augment=None,
-    n_batches='auto',
-    verbose=True,
-)
-Docstring:
-Compile combined connectivity vector and calculate distance matrix.
+## Development
 
-Parameters
-----------
-join :      "inner" | "outer" | "existing"
-            How to combine the dataset connectivity vectors:
-              - "existing" (default) will check if a label exists in
-                theory and use it even if it's not present in the
-                connectivity vectors of all datasets
-              - "inner" will get the intersection of all labels across
-                the connectivity vectors
-              - "outer" will use all available labels
-            Note: if you are using a GraphMapper, you should use "outer"
-            as the mapper will already have filtered out non-matching
-            labels.
-metric :    "cosine" | "Euclidean"
-            Metric to use for distance calculations.
-mapper :    cocoa.Mapper | dict
-            The mapper used to match neuron labels across datasets.
-            Examples are `cocoa.GraphMapper` and `cocoa.SimpleMapper`.
-            See the mapper's documentation for more information.
-            Alternatively, you can also provide a dictionary that maps
-            IDs to labels.
-exclude_labels : str | list of str, optional
-            If provided will exclude given labels from the observation
-            vector. This uses regex!
-[...]
+```bash
+uv pip install -e ".[dev]"
+pytest                 # offline
+pytest -m network      # asks live servers, and needs logins
+ruff check .
 ```
+
+Feel free to open an issue or a pull request if you want a specific dataset added.

@@ -1,39 +1,48 @@
 """Finding labels that several datasets share. docs/concepts.md explains how it works."""
 
 import itertools
+import warnings
 
 from collections.abc import Iterable, Mapping
 
 import networkx as nx
+import numpy as np
 import pandas as pd
 
-from .labels import split
+from .labels import as_list, split, with_own, without
 
 __all__ = ["GraphMapper"]
+
+# More types than this for one shared label are suspicious. The most among hemibrain, FlyWire, the
+# male CNS and MANC is 12.
+CLUMP = 20
 
 
 class GraphMapper:
     """Finds the labels that datasets share, from a table of labels.
 
     ```python
-    from cocoa.mapping import GraphMapper
-
-    mapper = GraphMapper(synonyms={"Giant Fiber": "DNp01"})
+    mapper = cc.GraphMapper(synonyms={"Giant Fiber": "DNp01"})
     p = cc.align(hb, mcns, mapper=mapper)
     ```
 
-    With a single dataset, each neuron gets its most specific label, which is the one that the
-    fewest neurons have.
+    With a single dataset, each neuron gets its most specific label, which is the one of the dataset
+    itself that the fewest neurons have.
 
     Args:
         strict: Only match labels of the same vocabulary. The hemibrain type "PS008" then
             matches the column `hemibrainType` of the male CNS, but not its column `type`.
         allow_indirect: Also match neurons through other neurons that have a label with each.
         synonyms: Pairs of labels that mean the same.
-        exclude: Labels to ignore.
+        exclude: Labels to ignore, also as patterns such as "/KC". See `Recipe`.
         keep: Labels to use even if not all datasets have them.
         names: What to call neurons that belong together: "first" uses the simplest of their
             labels, and "all" lists all of them, separated by semicolons.
+        min_share: Ignore a name from another dataset if it does not fit the type of a neuron: less
+            than this share of the neurons with this name have this type, and the name is just as
+            rare within the type, or mostly belongs to another one without being common in this
+            one. These are mistakes in most cases, and a single one can tie two large types
+            together. 0 to use all names.
         prefer_groups: With a single dataset, treat groups like any other label. They approximate
             types within the dataset, and are usually finer than those. By default, they are only
             used for neurons without a type.
@@ -48,16 +57,18 @@ class GraphMapper:
         exclude: Iterable[str] = (),
         keep: Iterable[str] = (),
         names: str = "first",
+        min_share: float = 0.05,
         prefer_groups: bool = False,
     ):
         if names not in ("first", "all"):
             raise ValueError(f"`names` must be 'first' or 'all', got {names!r}.")
         self.strict = strict
         self.allow_indirect = allow_indirect
-        self.synonyms = {k: _as_list(v) for k, v in (synonyms or {}).items()}
-        self.exclude = _as_list(exclude)
-        self.keep = _as_list(keep)
+        self.synonyms = {k: as_list(v) for k, v in (synonyms or {}).items()}
+        self.exclude = as_list(exclude)
+        self.keep = as_list(keep)
         self.names = names
+        self.min_share = min_share
         self.prefer_groups = prefer_groups
 
     def map(self, labels: pd.DataFrame) -> pd.DataFrame:
@@ -70,26 +81,28 @@ class GraphMapper:
                 only the ones to compare, as their partners need labels, too.
         """
         n_datasets = labels.dataset.nunique()  # all of them, even if no label is left of one
-        labels = self._prepare(labels)
+        every = self._prepare(labels)
+        labels = self._fitting(every)
         if n_datasets < 2:
             return self._most_specific(labels)
 
         neurons, whole = self._graph(labels)
         shared = []
         for connected in _pieces(whole, n_datasets):
-            # Each step can leave several pieces, and some without neurons of all datasets
+            # This can leave several pieces, and some without neurons of all datasets
             for piece in _pieces(self._without_dead_ends(connected), n_datasets):
-                for half in _split(piece):
-                    for G in _pieces(half, n_datasets):
-                        name = self._name(n for n, d in G.nodes(data=True) if "dataset" not in d)
-                        shared += [(n, name) for n, d in G.nodes(data=True) if "dataset" in d]
+                for G in _split(piece):
+                    name = self._name(n for n, d in G.nodes(data=True) if "dataset" not in d)
+                    shared += [(n, name) for n, d in G.nodes(data=True) if "dataset" in d]
 
         shared = pd.DataFrame(shared, columns=["group", "label"], dtype=object)
         mapping = neurons.merge(shared, on="group")[["dataset", "id", "label"]]
         if self.keep:
-            kept = labels.loc[labels.plain.isin(self.keep), mapping.columns]
+            # Also those that do not fit, as these only do harm when they connect others
+            kept = every.loc[every.plain.isin(self.keep), mapping.columns]
             # The first of each neuron, which is the shared one if there is one
             mapping = pd.concat([mapping, kept]).drop_duplicates(["dataset", "id"])
+        self._warn_of_clumps(mapping, labels)
         return mapping.sort_values(["dataset", "id"], ignore_index=True)
 
     def graph(self, labels: pd.DataFrame, around: str | Iterable[str]) -> nx.Graph:
@@ -98,8 +111,8 @@ class GraphMapper:
         Neurons with the same labels are one node, with their dataset as `dataset`, their number
         as `size` and their IDs as `ids`. The other nodes are labels.
         """
-        around = _as_list(around)
-        labels = self._prepare(labels)
+        around = as_list(around)
+        labels = self._fitting(self._prepare(labels))
         neurons, G = self._graph(labels)
         prefixes = {"", *labels.prefix}  # or as in the results of `map`
         found = {label: [p + label for p in prefixes if p + label in G] for label in around}
@@ -115,19 +128,58 @@ class GraphMapper:
 
     def _prepare(self, labels):
         """Without excluded labels, and with the vocabulary in front if only that may match."""
-        labels = labels[~labels.label.isin(self.exclude)]
+        labels = without(with_own(labels), self.exclude)
         prefix = (labels.vocabulary.astype(str) + ":").where(labels.vocabulary.notna(), "")
         labels = labels.assign(plain=labels.label, prefix=prefix if self.strict else "")
         labels["label"] = labels.prefix + labels.plain
         return labels
 
+    def _fitting(self, labels) -> pd.DataFrame:
+        """Without names from other datasets that do not fit the type of a neuron. See `min_share`."""
+        # Numbered like the labels, but only those of neurons with a type
+        rows = labels.merge(self._own_types(labels), how="left").dropna(subset="type")
+        name = ["dataset", "vocabulary", "label"]
+
+        def neurons(*columns):
+            return rows.groupby(list(columns)).id.transform("nunique")
+
+        n, of_type, of_name = neurons(*name, "type"), neurons("dataset", "type"), neurons(*name)
+        most = rows.assign(n=n).groupby(name).n.transform("max")
+        rare = n < self.min_share * of_type
+        # Several neurons do not have the same wrong name, if most of their type have it
+        elsewhere = (most > of_name / 2) & ((n < 2) | (n < of_type / 2))
+        wrong = (n < self.min_share * of_name) & (rare | elsewhere) & ~rows.own
+        return labels[~np.isin(np.arange(len(labels)), rows.index[wrong])]
+
+    def _own_types(self, labels) -> pd.DataFrame:
+        """What neurons are called in their own dataset, in the column `type`."""
+        return self._most_specific(labels[labels.own]).rename(columns={"label": "type"})
+
+    def _warn_of_clumps(self, mapping, labels):
+        """Mistakes in labels can tie types together that have nothing in common."""
+        types = mapping.merge(self._own_types(labels)).groupby(["label", "dataset"]).type.nunique()
+        types = types.groupby("label").max().sort_values(ascending=False)
+        if len(clumps := types[types > CLUMP]):
+            some = ", ".join(f"{label!r} ({n:,} types)" for label, n in clumps.head(3).items())
+            warnings.warn(
+                f"{len(clumps):,} shared labels combine suspiciously many types: {some}. Mistakes in "
+                "labels can be the reason. `GraphMapper` can ignore more of them with a higher "
+                "`min_share`, or some labels with `exclude`. Its `graph` shows what is connected.",
+                stacklevel=4,
+            )
+
     def _most_specific(self, labels):
-        """The label with the fewest neurons. Groups come last, or are only used for ties."""
+        """The label with the fewest neurons, if possible one of the dataset itself.
+
+        Names from other datasets are often only known for some neurons of a type, and would split
+        it. Groups come last, or are only used for ties.
+        """
         labels = labels.drop_duplicates(["dataset", "id", "label"])
         n = labels.label.map(labels.label.value_counts())
-        labels = labels.assign(n=n, group=labels.vocabulary.isna())
+        group = labels.vocabulary.isna()
+        labels = labels.assign(n=n, group=group, foreign=~labels.own & ~group)
         # Stable, so that the first column wins if there is no other difference
-        order = ["n", "group"] if self.prefer_groups else ["group", "n"]
+        order = ["foreign", "n", "group"] if self.prefer_groups else ["group", "foreign", "n"]
         labels = labels.sort_values(order, kind="stable")
         labels = labels.drop_duplicates(["dataset", "id"])[["dataset", "id", "label"]]
         return labels.sort_values(["dataset", "id"], ignore_index=True)
@@ -160,7 +212,6 @@ class GraphMapper:
                 (prefix + label, prefix + part, n)
                 for (prefix, label), n in compound.items()
                 for part in split(label)
-                if part not in self.exclude
             ],
             columns=names,
         )
@@ -206,10 +257,6 @@ class GraphMapper:
             known = {x for x in labels if x.count(",") and labels.issuperset(split(x) or [None])}
             return "; ".join(sorted(labels - known))
         return min(labels, key=lambda x: (x.count(","), x))
-
-
-def _as_list(x) -> list:
-    return [x] if isinstance(x, str) else list(x)
 
 
 def _part(G, nodes) -> nx.Graph:

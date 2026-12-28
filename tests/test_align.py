@@ -1,12 +1,18 @@
 """The new interface on small made-up connectomes, and on the reference data."""
 
+import warnings
+
+from datetime import datetime
+from types import SimpleNamespace
+
+import connecto as co
 import numpy as np
 import pandas as pd
 import pytest
 
 import cocoa as cc
 
-from cocoa.mapping import GraphMapper
+from cocoa import GraphMapper
 from helpers import made_up, neurons
 from reference_data import read
 
@@ -30,7 +36,7 @@ def test_mapping_is_as_before(reference):
 
 
 def test_strict_mapping_is_as_before(both):
-    found = GraphMapper(strict=True).map(pd.concat([n.labels for n in both]))
+    found = GraphMapper(strict=True, min_share=0).map(pd.concat([n.labels for n in both]))
     pd.testing.assert_frame_equal(found, read("expected_mapping_strict"))
 
 
@@ -76,6 +82,20 @@ def mapped(table, **settings):
     """`{"a1": "T1"}` for neuron 1 of dataset a"""
     m = GraphMapper(**settings).map(table)
     return dict(zip(m.dataset + m.id.astype(str), m.label))
+
+
+def foreign(table, column="column1"):
+    """The labels from this column are names in another dataset."""
+    other = table.source == column
+    return table.assign(vocabulary=table.vocabulary.where(~other, "z"), own=~other)
+
+
+def ignored(table):
+    """The labels that do not fit the type of a neuron, such as `["a1 T1"]`."""
+    def names(x):
+        return x.dataset + x.id.astype(str) + " " + x.label
+    mapper = GraphMapper()
+    return sorted(set(names(table)) - set(names(mapper._fitting(mapper._prepare(table)))))
 
 
 def test_only_labels_that_all_datasets_have():
@@ -226,6 +246,157 @@ def test_the_graph_shows_why_neurons_match():
         assert "a:PS009" in G
 
 
+def test_names_that_do_not_fit_the_type_are_ignored():
+    """One neuron tied two large types together, and with them everything connected to these."""
+    names = {i: ["A", "A"] if i < 100 else ["B", "B"] for i in range(200)}
+    table = labels(x=names | {0: ["A", "B"]}, y=names)
+    table = foreign(table)
+    assert set(mapped(table, min_share=0).values()) == {"A", "B"}  # few enough to be split again
+    # The result is the same as if it was not there, and does not depend on the order of rows
+    clean = mapped(table[(table.id != 0) | (table.label != "B")])
+    assert mapped(table) == clean == mapped(table.sample(frac=1, random_state=0))
+    assert ignored(table) == ["x0 B"]
+
+
+def test_own_types_do_not_depend_on_the_name_of_the_dataset():
+    ann = pd.DataFrame({"id": range(200), "cell_type": ["A"] * 100 + ["B"] * 100, "note": None})
+    ann["hemibrain_type"] = ann.cell_type.where(ann.id != 0, "B")
+    for name, recipe in (("flywire", None), ("mine", cc.RECIPES["flywire"])):
+        found = cc.Neurons(name, annotations=ann, labels=recipe).labels
+        assert found.own.tolist() == (found.source == "cell_type").tolist()
+        assert ignored(found) == [f"{name}0 B"]
+    # Also if this source has none of them
+    found = cc.make_labels(ann.drop(columns="cell_type"), cc.RECIPES["flywire"], "flywire")
+    assert not found.own.any()
+
+
+def test_one_dataset_prefers_its_own_names():
+    """Names from others split its types, as only some neurons have them."""
+    table = foreign(labels(x={1: ["A", "Z"], 2: "A", 3: "A", 4: ["B", "Z"]}))
+    lone = pd.DataFrame({"dataset": "x", "id": 5, "label": ["Z"], "source": "column1", "vocabulary": "z"})
+    for prefer_groups in (False, True):
+        found = mapped(pd.concat([table, lone]), prefer_groups=prefer_groups)
+        assert found == {"x1": "A", "x2": "A", "x3": "A", "x4": "B", "x5": "Z"}
+
+
+def test_small_types_keep_a_name_that_all_of_them_have():
+    """LC31c and LC31a of FlyWire are both LC31 in hemibrain."""
+    names = {i: ["LC31a", "LC31"] for i in range(98)}
+    small = foreign(labels(x=names | {98: ["LC31c", "LC31"], 99: ["LC31c", "LC31"]}))
+    assert not ignored(small)
+    # But a single neuron is no evidence
+    single = foreign(labels(x=names | {98: ["T4", "LC31"]}))
+    assert ignored(single) == ["x98 LC31"]
+
+
+def test_labels_to_keep_are_never_ignored():
+    names = {i: ["A"] if i < 100 else ["B", "Z"] for i in range(200)} | {0: ["A", "Z"]}
+    table = foreign(labels(x=names, y={1: "none"}))
+    assert (GraphMapper(keep="Z").map(table).label == "Z").sum() == 101
+    # They still do not tie types together
+    names = {i: ["A", "A"] if i < 100 else ["B", "B"] for i in range(200)}
+    table = foreign(labels(x=names | {0: ["A", "B"]}, y=names))
+    G = GraphMapper(keep=["A", "B"]).graph(table, around="A")
+    assert "B" not in G and set(mapped(table, keep=["A", "B"]).values()) == {"A", "B"}
+
+
+def test_tables_of_labels_without_all_columns():
+    """From before `own`, or with rows of the user."""
+    table = pd.concat([labels(a={1: "T1"}).assign(own=True), labels(a={2: "T2"}, b={1: "T1", 2: "T2"})])
+    assert mapped(table) == {"a1": "T1", "a2": "T2", "b1": "T1", "b2": "T2"}
+    # As read from a file, and with a group, which has no vocabulary
+    group = pd.DataFrame({"dataset": "a", "id": [3], "label": "a_group_3", "source": "group", "vocabulary": None})
+    nullable = pd.concat([table, group]).drop(columns="own").convert_dtypes()
+    assert mapped(nullable) == mapped(table)
+    assert cc.Neurons("a", [1], labels=nullable).labels.own.tolist() == [True, True, False]
+    n = cc.Neurons("a", [1, 2], labels=table, edges=pd.DataFrame({"pre": [1], "post": [2], "weight": [1]}))
+    assert n.labels.own.tolist() == [True, True]
+    assert len(cc.align(n, verbose=False)) == 2
+
+
+@pytest.mark.parametrize("label, kept", [
+    ("SNxxxx", False), ("SNxxxx_AbNX", False), ("SNtaxx", False), ("SAppxx", False), ("R7_unclear", False),
+    ("mNSC_unknown", False), ("TBD", False), ("SNxx04", True), ("SNta29", True), ("INXXX441", True),
+])
+def test_placeholders_are_not_types(label, kept):
+    for dataset in ("malecns", "manc", "banc", "flywire"):
+        ann = pd.DataFrame({"id": [1, 2], "type": [label, "T1"]})
+        assert (label in set(cc.make_labels(ann, cc.RECIPES[dataset], dataset).label)) == kept
+
+
+@pytest.mark.parametrize("gap", [None, "", " "])
+@pytest.mark.parametrize("kind", [object, "string"])
+def test_groups_with_large_ids(kind, gap):
+    group = 720575940621522189
+    ann = pd.DataFrame({"id": [1, 2, 3, 4], "group": pd.Series([str(group)] * 2 + [None, gap], dtype=kind)})
+    found = cc.make_labels(ann, cc.Recipe({"id": "x"}, groups="x"), "x")
+    assert set(found.label[found.vocabulary.isna()]) == {f"x_group_{group}"}
+
+
+def test_fetched_connections_can_be_saved(tmp_path):
+    ds = FakeDataset()
+    edges = EDGES[EDGES.pre != EDGES.post].drop(columns="roi")
+    edges.attrs["connecto"] = {"fetched": datetime.now(), "partners": "all"}
+    ds.edges = lambda ids, **kwargs: edges
+    n = cc.Neurons(ds, [1, 2])
+    n.edges.to_parquet(tmp_path / "edges.parquet")
+    assert len(cc.Neurons(ds, [1, 2], edges=tmp_path / "edges.parquet").edges)
+
+
+def test_your_own_mapping_needs_no_annotations():
+    """Datasets with a recipe were asked for them, which needs a login."""
+    ds = FakeDataset()
+    ds.spec = SimpleNamespace(segmentation_source=None)
+    ds.get = lambda **kwargs: (_ for _ in ()).throw(ConnectionError("no login"))
+    mapping = pd.DataFrame({"dataset": "hemibrain", "id": [1, 2, 3], "label": "T"})
+    with pytest.warns(UserWarning, match="no annotations for 'hemibrain', as this failed: no login"):
+        assert len(cc.align(cc.Neurons(ds, [1, 2]), mapper=mapping, verbose=False)) == 2
+    with pytest.raises(ConnectionError):
+        cc.align(cc.Neurons(ds, [1, 2]), verbose=False)
+
+
+@pytest.mark.parametrize("exclude", ["KC1", ["KC1"], "/KC", {"/.*1$"}])
+def test_excluded_labels_are_the_same_everywhere(exclude):
+    ann = pd.DataFrame({"id": [1, 2, 3], "type": ["KC1", "PS008,KC1", "PS008"]})
+    recipe = cc.Recipe({"type": "x"}, exclude=exclude)
+    assert cc.make_labels(ann, recipe, "x").label.tolist() == ["PS008"]
+    mapper = GraphMapper(exclude=exclude)
+    assert mapper.map(cc.make_labels(ann, cc.Recipe({"type": "x"}), "x")).label.tolist() == ["PS008"]
+
+
+def test_two_datasets_of_one_brain_have_the_same_names():
+    """The own types of this one counted as names from elsewhere."""
+    table = labels(**{"flywire-production": {i: ["A", "A"] if i < 100 else ["B", "B"] for i in range(200)} | {0: ["A", "B"]}})
+    table["vocabulary"] = table.source.map({"column0": "flywire", "column1": "hemibrain"})
+    table["own"] = table.vocabulary == "flywire"
+    assert ignored(table) == ["flywire-production0 B"]
+    ann = pd.DataFrame({"id": [1], "cell_type": "A", "hemibrain_type": "B"})
+    edges = pd.DataFrame({"pre": [1], "post": 2, "weight": 1})
+    p = cc.align(cc.Neurons("flywire-production", annotations=ann, edges=edges), verbose=False)
+    assert "label_hemibrain" in p.neurons and "label_flywire" not in p.neurons
+
+
+def test_names_shared_by_several_types_are_kept():
+    """Three fine types of x have one name in z, in which one of them is much rarer."""
+    fine = ["A1"] * 40 + ["A2"] * 40 + ["A3"] * 2
+    table = labels(x={i: [t, "A"] for i, t in enumerate(fine)})
+    assert not ignored(foreign(table))
+
+
+def test_what_ignoring_wrong_names_changes(both):
+    table = pd.concat([n.labels for n in both])
+    a, b = (GraphMapper(min_share=s).map(table).set_index(["dataset", "id"]).label for s in (0, 0.05))
+    a, b = a.align(b)
+    changed = a.fillna("") != b.fillna("")
+    assert a[changed].value_counts().to_dict() == {"PFNm": 1}
+
+
+def test_suspicious_clumps_are_reported():
+    table = labels(x={i: [f"T{i}", "all"] for i in range(30)}, y={1: "all"})
+    with pytest.warns(UserWarning, match=r"1 shared labels combine .*'all' \(30 types\).*min_share"):
+        GraphMapper().map(table)
+
+
 def test_recipe_for_the_male_cns():
     ann = pd.DataFrame({
         "id": [1, 2, 3, 4, 5, 6, 7],
@@ -270,7 +441,7 @@ def test_exact_names_of_columns_come_first():
 
 def test_coarse_parts_of_compound_labels():
     ann = pd.DataFrame({"id": [1, 2], "type": ["KC,PS009", "PS008,PS009"]})
-    found = cc.make_labels(ann, cc.Recipe({"type": "x"}, too_coarse=frozenset(["KC"])), "x")
+    found = cc.make_labels(ann, cc.Recipe({"type": "x"}, exclude=["KC"]), "x")
     assert found.label.tolist() == ["PS008,PS009"]
 
 
@@ -278,7 +449,7 @@ def test_coarse_parts_of_compound_labels():
 def test_columns_can_have_any_name(column):
     ann = pd.DataFrame({"id": [1], column: ["A"]})
     found = cc.make_labels(ann, cc.Recipe({column: "v"}), "x")
-    assert found.to_numpy().tolist() == [["x", 1, "A", column, "v"]]
+    assert found.to_numpy().tolist() == [["x", 1, "A", column, "v", True]]
 
 
 def test_only_groups_count_as_unnamed():
@@ -357,9 +528,9 @@ class FakeDataset:
     def ids(self, x):
         return np.array([1, 2])
 
-    def get(self, *, fields, verbose):
+    def get(self, *, fields=None, verbose):
         self.asked.append(fields)
-        return pd.DataFrame({"id": [1, 2, 3], "type": ["T1", "T2", "T3"]})
+        return pd.DataFrame({"id": [1, 2, 3], "type": ["T1", "T2", "T3"], "name": "N"})
 
     def edges(self, ids, **kwargs):
         self.asked.append(kwargs)
@@ -386,11 +557,9 @@ def test_neurons_from_connecto():
 def test_where_types_come_from(columns, fields):
     """Recipes need the original column, and users expect what connecto shows them."""
     ds = FakeDataset()
-    ds.get = lambda **kwargs: ds.asked.append(kwargs["fields"]) or pd.DataFrame(
-        {"id": [1], "type": ["T"], "name": ["N"]}
-    )
-    assert set(cc.Neurons(ds, [1], labels=columns).labels.label) == {"T", "N"}
-    assert ds.asked == [fields]
+    n = cc.Neurons(ds, [1], labels=columns)
+    assert set(n.labels.label) == {"T1", "T2", "T3", "N"} and ds.asked == [fields]
+    assert len(n.annotations) and ds.asked[-1] is None  # these are always as in connecto
 
 
 @pytest.mark.parametrize("partners, warned", [("all", 1), ("traced neurons", 0)])
@@ -594,11 +763,78 @@ def test_neurons_without_connections():
 
 @pytest.mark.network
 def test_live():
-    import connecto as co
-
     hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
     mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
     p = cc.align(hb, mcns, split_by="side")
     assert len(p.neurons.group.unique()) == 4
     assert p.neurons.cn_frac.min() > 0.5
     assert (p.neurons.shared_label.str.startswith("FC1")).all()
+
+
+# --------------------------------------------------------- recipes of the datasets
+
+
+def sources(ann, dataset):
+    """`{source: labels}` for a table of annotations."""
+    found = cc.make_labels(pd.DataFrame(ann), cc.RECIPES[dataset], dataset)
+    return found.groupby("source", sort=False).label.apply(list).to_dict()
+
+
+@pytest.mark.parametrize("own, other", [("cell_type", "hemibrain_type"), ("type", "hemibrainType")])
+def test_flywire_from_github_and_neuprint(own, other):
+    ann = {"id": [1, 2, 3], own: ["PS008", "mAL", None], other: ["PS008,PS009", None, "PS009"]}
+    assert sources(ann, "flywire") == {"cell_type": ["PS008"], "hemibrain_type": ["PS008,PS009", "PS009"]}
+    assert cc.RECIPES["flywire-production"] is cc.RECIPES["flywire"]
+
+
+def test_the_first_name_of_a_column_wins():
+    """GitHub's `type` is what connecto made of several columns."""
+    ann = {"id": [1, 2], "type": ["A", "B"], "cell_type": ["A", None]}
+    assert sources(ann, "flywire") == {"cell_type": ["A"]}
+
+
+def test_columns_that_only_members_have_are_not_missed():
+    ann = pd.DataFrame({"id": [1], "cell_type": "A", "hemibrain_type": "A"})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert len(cc.Neurons("flywire", annotations=ann).labels) == 2
+    with pytest.warns(UserWarning, match="flywire have no hemibrain_type, so fewer labels will match"):
+        assert len(cc.Neurons("flywire", annotations=ann.drop(columns="hemibrain_type")).labels) == 1
+
+
+def test_banc_without_guesses_and_leftovers():
+    ann = {
+        "id": [1, 2, 3], "cell_type": ["DNp01", "sensory_fragment", "KC"],
+        "manc_121_cell_type": ["DNp01", "SNxxxx", None],
+    }
+    assert sources(ann, "banc") == {"cell_type": ["DNp01"], "manc_121_cell_type": ["DNp01"]}
+    ann = {"id": [1, 2], "cell_type": ["DNp01", None], "fafb_cell_type": ["DNp01", "auto:DNp01"]}
+    assert sources(ann, "banc") == {"cell_type": ["DNp01"], "fafb_783_cell_type": ["DNp01"]}
+
+
+def test_manc_with_groups():
+    ann = {"id": [10, 11, 12], "type": ["DNp01", "TBD", "TBD"], "group": [10, 11, 11]}
+    assert sources(ann, "manc") == {"type": ["DNp01"], "unnamed group": ["manc_group_11"] * 2}
+
+
+def test_groups_of_aedes_have_ids_of_their_own():
+    """As text, and the neuron that gives a group its name is not always marked."""
+    ann = {"id": [901, 902, 903], "serial_id": ["7", "8", "9"], "type": None, "group": [None, "7", "9"]}
+    assert sources(ann, "aedes") == {"unnamed group": ["aedes_group_7"] * 2}
+    del ann["serial_id"]
+    ann["type"] = ["KC1", None, None]
+    assert sources(ann, "aedes") == {"type": ["KC1"]}
+
+
+@pytest.mark.network
+@pytest.mark.parametrize("dataset, source", [
+    *((name, "auto") for name in ("hemibrain", "malecns", "manc", "banc")),
+    ("flywire", "neuprint"), ("flywire", "public"),
+])
+def test_recipes_fit_the_servers(dataset, source):
+    ds = co.get_dataset(dataset, annotations=source)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*so fewer labels will match")
+        found = cc.Neurons(ds, ds.spec.example_ids).labels
+    assert set(cc.RECIPES[ds.name]._vocabularies) - cc.RECIPES[ds.name].optional <= set(found.source)
+    assert found[found.own].id.nunique() > 20_000

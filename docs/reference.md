@@ -8,7 +8,7 @@
 
 ::: cocoa.align
 
-::: cocoa.mapping.GraphMapper
+::: cocoa.GraphMapper
 
 ## Projects
 
@@ -26,9 +26,9 @@
 
 ::: cocoa.clusters.cut
 
-::: cocoa.clusters.ProportionalBalance
+::: cocoa.ProportionalBalance
 
-::: cocoa.clusters.EqualBalance
+::: cocoa.EqualBalance
 
 ## Saving and showing
 
