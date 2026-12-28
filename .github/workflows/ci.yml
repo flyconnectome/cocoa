@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/comparative-connectomics/
+      url: https://pypi.org/project/cocoa-connectomics/
     permissions:
       id-token: write
     steps:

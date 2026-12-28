@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "comparative-connectomics" # `cocoa` is reserved on PyPI. It is still what you import
+name = "cocoa-connectomics" # `cocoa` is reserved on PyPI. It is still what you import
 dynamic = ["version"]
 description = "Toolkit for comparative connectomics"
 readme = "README.md"
@@ -44,7 +44,7 @@ dependencies = [
 
 [project.optional-dependencies]
 graph = ["scikit-network"]
-dev = ["comparative-connectomics[graph]", "pytest>=8.0", "ruff>=0.15"]
+dev = ["cocoa-connectomics[graph]", "pytest>=8.0", "ruff>=0.15"]
 docs = ["zensical>=0.0.50", "mkdocstrings[python]>=1.0.6"]
 
 [project.urls]
