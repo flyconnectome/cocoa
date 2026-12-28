@@ -239,7 +239,8 @@ def _group_labels(annotations: pd.DataFrame, recipe: Recipe) -> dict[str, pd.Ser
 def _whole(numbers) -> pd.Series:
     """Also if they are text, as in FlyTable. Not by way of decimals, which cannot hold large IDs."""
     if not pd.api.types.is_numeric_dtype(numbers):
-        numbers = pd.to_numeric(numbers.astype("string"))
+        numbers = numbers.astype("string").str.strip()
+        numbers = pd.to_numeric(numbers.mask(numbers == ""))
     return numbers.astype("Int64")
 
 
@@ -263,6 +264,6 @@ def as_labels(labels, dataset: str) -> pd.DataFrame:
 
 def with_own(labels: pd.DataFrame) -> pd.DataFrame:
     """Labels with the column `own`, which can be missing in tables of the user, or in part of them."""
-    by_name = labels.vocabulary == labels.dataset
+    by_name = (labels.vocabulary == labels.dataset).fillna(False).astype(bool)
     own = labels.own if "own" in labels else pd.Series(None, labels.index, dtype=object)
     return labels.assign(own=np.where(own.isna(), by_name, own).astype(bool))

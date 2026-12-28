@@ -81,7 +81,8 @@ class GraphMapper:
                 only the ones to compare, as their partners need labels, too.
         """
         n_datasets = labels.dataset.nunique()  # all of them, even if no label is left of one
-        labels = self._prepare(labels)
+        every = self._prepare(labels)
+        labels = self._fitting(every)
         if n_datasets < 2:
             return self._most_specific(labels)
 
@@ -97,7 +98,8 @@ class GraphMapper:
         shared = pd.DataFrame(shared, columns=["group", "label"], dtype=object)
         mapping = neurons.merge(shared, on="group")[["dataset", "id", "label"]]
         if self.keep:
-            kept = labels.loc[labels.plain.isin(self.keep), mapping.columns]
+            # Also those that do not fit, as these only do harm when they connect others
+            kept = every.loc[every.plain.isin(self.keep), mapping.columns]
             # The first of each neuron, which is the shared one if there is one
             mapping = pd.concat([mapping, kept]).drop_duplicates(["dataset", "id"])
         self._warn_of_clumps(mapping, labels)
@@ -110,7 +112,7 @@ class GraphMapper:
         as `size` and their IDs as `ids`. The other nodes are labels.
         """
         around = as_list(around)
-        labels = self._prepare(labels)
+        labels = self._fitting(self._prepare(labels))
         neurons, G = self._graph(labels)
         prefixes = {"", *labels.prefix}  # or as in the results of `map`
         found = {label: [p + label for p in prefixes if p + label in G] for label in around}
@@ -125,15 +127,15 @@ class GraphMapper:
         return G
 
     def _prepare(self, labels):
-        """Without labels to ignore, and with the vocabulary in front if only that may match."""
+        """Without excluded labels, and with the vocabulary in front if only that may match."""
         labels = without(with_own(labels), self.exclude)
         prefix = (labels.vocabulary.astype(str) + ":").where(labels.vocabulary.notna(), "")
         labels = labels.assign(plain=labels.label, prefix=prefix if self.strict else "")
         labels["label"] = labels.prefix + labels.plain
-        return labels[~self._contradicts(labels)]
+        return labels
 
-    def _contradicts(self, labels) -> np.ndarray:
-        """Which names from other datasets do not fit the type of a neuron. See `min_share`."""
+    def _fitting(self, labels) -> pd.DataFrame:
+        """Without names from other datasets that do not fit the type of a neuron. See `min_share`."""
         # Numbered like the labels, but only those of neurons with a type
         rows = labels.merge(self._own_types(labels), how="left").dropna(subset="type")
         name = ["dataset", "vocabulary", "label"]
@@ -146,8 +148,8 @@ class GraphMapper:
         rare = n < self.min_share * of_type
         # Several neurons do not have the same wrong name, if most of their type have it
         elsewhere = (most > of_name / 2) & ((n < 2) | (n < of_type / 2))
-        wrong = (n < self.min_share * of_name) & (rare | elsewhere) & ~rows.own & ~rows.plain.isin(self.keep)
-        return np.isin(np.arange(len(labels)), rows.index[wrong])
+        wrong = (n < self.min_share * of_name) & (rare | elsewhere) & ~rows.own
+        return labels[~np.isin(np.arange(len(labels)), rows.index[wrong])]
 
     def _own_types(self, labels) -> pd.DataFrame:
         """What neurons are called in their own dataset, in the column `type`."""

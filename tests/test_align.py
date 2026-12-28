@@ -94,7 +94,8 @@ def ignored(table):
     """The labels that do not fit the type of a neuron, such as `["a1 T1"]`."""
     def names(x):
         return x.dataset + x.id.astype(str) + " " + x.label
-    return sorted(set(names(table)) - set(names(GraphMapper()._prepare(table))))
+    mapper = GraphMapper()
+    return sorted(set(names(table)) - set(names(mapper._fitting(mapper._prepare(table)))))
 
 
 def test_only_labels_that_all_datasets_have():
@@ -292,12 +293,22 @@ def test_labels_to_keep_are_never_ignored():
     names = {i: ["A"] if i < 100 else ["B", "Z"] for i in range(200)} | {0: ["A", "Z"]}
     table = foreign(labels(x=names, y={1: "none"}))
     assert (GraphMapper(keep="Z").map(table).label == "Z").sum() == 101
+    # They still do not tie types together
+    names = {i: ["A", "A"] if i < 100 else ["B", "B"] for i in range(200)}
+    table = foreign(labels(x=names | {0: ["A", "B"]}, y=names))
+    G = GraphMapper(keep=["A", "B"]).graph(table, around="A")
+    assert "B" not in G and set(mapped(table, keep=["A", "B"]).values()) == {"A", "B"}
 
 
 def test_tables_of_labels_without_all_columns():
     """From before `own`, or with rows of the user."""
     table = pd.concat([labels(a={1: "T1"}).assign(own=True), labels(a={2: "T2"}, b={1: "T1", 2: "T2"})])
     assert mapped(table) == {"a1": "T1", "a2": "T2", "b1": "T1", "b2": "T2"}
+    # As read from a file, and with a group, which has no vocabulary
+    group = pd.DataFrame({"dataset": "a", "id": [3], "label": "a_group_3", "source": "group", "vocabulary": None})
+    nullable = pd.concat([table, group]).drop(columns="own").convert_dtypes()
+    assert mapped(nullable) == mapped(table)
+    assert cc.Neurons("a", [1], labels=nullable).labels.own.tolist() == [True, True, False]
     n = cc.Neurons("a", [1, 2], labels=table, edges=pd.DataFrame({"pre": [1], "post": [2], "weight": [1]}))
     assert n.labels.own.tolist() == [True, True]
     assert len(cc.align(n, verbose=False)) == 2
@@ -313,10 +324,11 @@ def test_placeholders_are_not_types(label, kept):
         assert (label in set(cc.make_labels(ann, cc.RECIPES[dataset], dataset).label)) == kept
 
 
+@pytest.mark.parametrize("gap", [None, "", " "])
 @pytest.mark.parametrize("kind", [object, "string"])
-def test_groups_with_large_ids(kind):
+def test_groups_with_large_ids(kind, gap):
     group = 720575940621522189
-    ann = pd.DataFrame({"id": [1, 2, 3], "group": pd.Series([str(group)] * 2 + [None], dtype=kind)})
+    ann = pd.DataFrame({"id": [1, 2, 3, 4], "group": pd.Series([str(group)] * 2 + [None, gap], dtype=kind)})
     found = cc.make_labels(ann, cc.Recipe({"id": "x"}, groups="x"), "x")
     assert set(found.label[found.vocabulary.isna()]) == {f"x_group_{group}"}
 
