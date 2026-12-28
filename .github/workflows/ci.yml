@@ -40,7 +40,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
           python-version: ${{ matrix.python-version }}
-      - run: uv venv && uv pip install -e ".[dev]"
+      # In the environment that setup-uv makes when it is given a Python version
+      - run: uv pip install -e ".[dev]"
       - run: uv run --no-sync pytest -v --durations=5
 
   # On every run, so that a broken package shows before a release
