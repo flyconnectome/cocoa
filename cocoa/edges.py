@@ -74,17 +74,28 @@ def read_edges(
     if rois is not None:
         rois = [rois] if isinstance(rois, str) else list(rois)
         keep &= pads.field(found["roi"]).isin(rois)
-    columns["weight"] = pads.field(found["weight"]).cast(pa.int64())
-
-    keys = ["pre", "post"]
-    if found["roi"]:
+    columns["weight"] = pads.field(found["weight"])
+    if by_roi:
         columns["roi"] = pads.field(found["roi"]).cast(pa.string())
-        keys += ["roi"] if by_roi else []
 
     edges = data.to_table(columns=columns, filter=keep)
     if found["roi"]:
+        keys = [c for c in columns if c != "weight"]
         edges = edges.group_by(keys).aggregate([("weight", "sum")])
-        edges = edges.rename_columns([*keys, "weight"]).select(["pre", "post", "weight", *keys[2:]])
+        edges = edges.rename_columns([*keys, "weight"]).select(list(columns))
     if len(edges) and pc.min(edges["weight"]).as_py() < 0:
         raise ValueError(f"{what} has connections with a negative number of synapses.")
-    return edges.to_pandas()
+    # As in connecto. Estimates, such as of synapses that were missed, can have decimals.
+    if pa.types.is_integer(edges.schema.field("weight").type):
+        i = edges.schema.get_field_index("weight")
+        edges = edges.set_column(i, "weight", edges["weight"].cast(pa.int32()))
+    # Without a second copy of a large table. A small one could not be changed otherwise.
+    small = len(edges) < 1_000_000
+    edges = edges.to_pandas(split_blocks=not small, self_destruct=not small)
+    return edges.copy() if small else edges
+
+
+def slices(edges: pd.DataFrame, size: int = 4_000_000):
+    """Parts of a table. Calculations on 100 million connections at once need a lot of memory."""
+    for start in range(0, len(edges), size):
+        yield edges.iloc[start : start + size]

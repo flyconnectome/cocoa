@@ -250,14 +250,15 @@ partners, which lowers `cn_frac`, and it drops self-connections. With a single d
 equally specific type exists.
 
 All of hemibrain and the central brain of the male CNS (57,561 neurons, 60 million connections)
-take 10 s and 7 GB of memory, most of it for connections with unlabelled partners. This has to
-shrink for the goal of phase 4.
+take 9 s and 4.4 GB of memory, most of it for loading the connections.
 
 ### 4. Project
 
 - [ ] `find_neighbors`, `embed`, `build_dendrogram`, `cluster`, `combine`, `add`, `table`.
 - [ ] Balance rules (`EqualBalance`, `ProportionalBalance`) carried over.
 - [ ] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
+- [ ] Count connections while reading the file, instead of loading all of them first. A trial
+  needed 1 to 2 GB instead of 7. For `edges="file"`, connecto has to offer its file in parts.
 - [ ] `save`, `cc.open`, `show`.
 - [ ] First pre-release on PyPI (`1.0.0a1`).
 

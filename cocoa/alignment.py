@@ -7,8 +7,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from scipy.sparse import csr_matrix, hstack, vstack
+from scipy.sparse import csr_matrix, vstack
 
+from .edges import slices
 from .labels import as_labels
 from .mapping import GraphMapper
 from .neurons import Neurons
@@ -41,10 +42,11 @@ class Features:
         return f"<Features: {rows:,} neurons x {columns:,} columns, {filled:.1%} filled>"
 
 
+@dataclass(repr=False, eq=False)
 class Project:
     """Neurons, and everything that was computed for them.
 
-    Attributes:
+    Args:
         neurons: One row per neuron, in the order of all results:
 
             - `dataset` and `id`
@@ -56,10 +58,9 @@ class Project:
         mapping: The shared labels of all neurons in the datasets, including partners.
     """
 
-    def __init__(self, neurons: pd.DataFrame, features: dict[str, Features], mapping: pd.DataFrame):
-        self.neurons = neurons
-        self.features = features
-        self.mapping = mapping
+    neurons: pd.DataFrame
+    features: dict[str, Features]
+    mapping: pd.DataFrame
 
     def __len__(self):
         return len(self.neurons)
@@ -91,8 +92,7 @@ def align(
         raise ValueError("There is nothing to align. Pass at least one `cc.Neurons(...)`.")
     if wrong := [type(n).__name__ for n in neurons if not isinstance(n, Neurons)]:
         raise TypeError(f"Expected `cc.Neurons(...)`, got {', '.join(wrong)}.")
-    # Labels are those of the whole dataset, so one of each is enough
-    by_dataset = {n.dataset: n for n in neurons}
+    datasets = list(dict.fromkeys(n.dataset for n in neurons))
 
     tables = [_table(n, split_by) for n in neurons]
     table = pd.concat(tables, ignore_index=True)
@@ -100,23 +100,24 @@ def align(
         raise ValueError("Some neurons are in several of the sets to align. Remove one of them.")
 
     if mapper is None or isinstance(mapper, GraphMapper):
-        labels = pd.concat([n.labels for n in by_dataset.values()])
+        # Two sets of neurons from one dataset usually have the same
+        labels = pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates()
         mapping = (mapper or GraphMapper()).map(labels)
     else:
-        mapping = pd.concat([as_labels(mapper, d) for d in by_dataset])
+        mapping = pd.concat([as_labels(mapper, d) for d in datasets])
         mapping = mapping[["dataset", "id", "label"]].drop_duplicates(["dataset", "id"])
     if mapping.empty:
         raise ValueError(
-            f"No label is shared by {' and '.join(by_dataset)}. `Neurons.labels` shows what each "
+            f"No label is shared by {' and '.join(datasets)}. `Neurons.labels` shows what each "
             "of them has."
         )
 
-    names = pd.Index(np.sort(mapping.label.unique()))
+    codes, names = pd.factorize(mapping.label, sort=True)
     blocks, totals = [], []
     for n, rows in zip(neurons, tables):
-        own = mapping[mapping.dataset == n.dataset]
-        codes = names.get_indexer(own.label)
-        block, total = _count(n.edges, pd.Index(rows.id), pd.Index(own.id), codes, len(names))
+        own = (mapping.dataset == n.dataset).to_numpy()
+        labelled = pd.Index(mapping.id[own])
+        block, total = _count(n.edges, pd.Index(rows.id), labelled, codes[own], len(names))
         blocks.append(block)
         totals.append(total)
     X = vstack(blocks, format="csr")
@@ -166,20 +167,20 @@ def _count(edges, ids, labelled, codes, n_labels):
 
     `codes` has the label of each neuron in `labelled`, as a number.
     """
-    blocks = []
+    X = csr_matrix((len(ids), 2 * n_labels), dtype=np.float32)
     total = np.zeros(len(ids))
-    for own, partner in (("pre", "post"), ("post", "pre")):
-        # Arrays instead of tables, as there can be 100 million connections
-        row = ids.get_indexer(edges[own])
-        mine = row >= 0
-        row, weight = row[mine], edges["weight"].to_numpy()[mine]
-        total += np.bincount(row, weights=weight, minlength=len(ids))
-        label = labelled.get_indexer(edges[partner].to_numpy()[mine])
-        known = label >= 0
-        # Whole numbers up to 16 million are exact, and it is what the calculations use
-        entries = (weight[known].astype(np.float32), (row[known], codes[label[known]]))
-        blocks.append(csr_matrix(entries, (len(ids), n_labels)))
-    return hstack(blocks, format="csr"), total
+    for part in slices(edges):
+        for own, partner, first in (("pre", "post", 0), ("post", "pre", n_labels)):
+            row = ids.get_indexer(part[own])
+            mine = row >= 0
+            row, weight = row[mine], part["weight"].to_numpy()[mine]
+            total += np.bincount(row, weights=weight, minlength=len(ids))
+            label = labelled.get_indexer(part[partner].to_numpy()[mine])
+            known = label >= 0
+            # Whole numbers up to 16 million are exact, and it is what the calculations use
+            entries = weight[known].astype(np.float32), (row[known], first + codes[label[known]])
+            X += csr_matrix(entries, X.shape)
+    return X, total
 
 
 def _report(p):

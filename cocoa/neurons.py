@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from .edges import read_edges
+from .edges import read_edges, slices
 from .labels import RECIPES, Recipe, as_labels, make_labels
 
 if TYPE_CHECKING:
@@ -41,10 +41,9 @@ class Neurons:
             - "server" asks the dataset's server, which suits up to a few thousand neurons.
             - "file" downloads all connections of the dataset once, from its authors.
             - A path or table. See `read_edges`.
-        labels: What to compare neurons by. The default depends on the dataset, see `RECIPES`.
-            Otherwise the names of columns in the annotations, a `Recipe`, a dictionary with the
-            label of each neuron, or a table. See `cocoa.labels`. Give labels for all neurons, as
-            the partners need them, too.
+        labels: What to compare neurons by, if the default does not suit or there is none: names
+            of columns in the annotations, a `Recipe`, a dictionary with the label of each neuron,
+            or a table with the columns `id` and `label`. The partners need labels, too.
         annotations: A table with a column `id`, instead of those that connecto fetches.
         name: What to call these neurons in results. The name of the dataset if left out.
         rois: Only count synapses in these neuropils.
@@ -68,6 +67,7 @@ class Neurons:
         self.name = name or self.dataset
         self.rois, self.by_roi = rois, by_roi
         self._edges, self._labels = edges, labels
+        self.recipe = _recipe(labels, self.dataset)
         if annotations is not None:
             if "id" not in annotations:
                 raise ValueError("The annotations need a column `id` with the IDs of neurons.")
@@ -104,21 +104,11 @@ class Neurons:
                 f"There are no annotations for {self.dataset!r}. Pass `annotations=`, or a "
                 "dataset of connecto."
             )
-        # connecto fills gaps in `type` from other columns, but those are labels of their own
-        first = next(iter(self.recipe.columns)) if self.recipe else "type"
-        return self.source.annotations.get(fields={"type": (first,)}, verbose=False)
-
-    @property
-    def recipe(self) -> Recipe | None:
-        """Which annotations are labels."""
-        labels = self._labels
-        if labels is None:
-            return RECIPES.get(self.dataset)
-        if isinstance(labels, str):
-            labels = [labels]
-        if isinstance(labels, (list, tuple)):
-            return Recipe(columns=dict.fromkeys(labels, self.dataset))
-        return labels if isinstance(labels, Recipe) else None
+        fields = None
+        if self.recipe and "type" in self.recipe.columns:
+            # connecto fills gaps in it from other columns, but those are labels of their own
+            fields = {"type": ("type",)}
+        return self.source.annotations.get(fields=fields, verbose=False)
 
     @cached_property
     def labels(self) -> pd.DataFrame:
@@ -130,11 +120,11 @@ class Neurons:
             )
         if self.recipe is None:
             return as_labels(self._labels, self.dataset)
-        missing = [c for c in self.recipe.columns if c not in self.annotations]
+        missing = self.recipe.columns.keys() - self.recipe.find(self.annotations).keys()
         if missing and self._labels is None:
             warnings.warn(
-                f"The annotations of {self.dataset} have no {', '.join(missing)}, so fewer labels "
-                f"will match.{_better_source(self.source)}",
+                f"The annotations of {self.dataset} have no {', '.join(sorted(missing))}, so fewer "
+                f"labels will match. {self.recipe.hint}",
                 stacklevel=3,
             )
         return make_labels(self.annotations, self.recipe, self.dataset)
@@ -142,34 +132,46 @@ class Neurons:
     @cached_property
     def edges(self) -> pd.DataFrame:
         """Connections from and to the neurons, as a table with `pre`, `post` and `weight`."""
-        from_file = isinstance(self._edges, str) and self._edges == "file"
-        if not isinstance(self._edges, str) or self._edges not in ("server", "file"):
+        via = self._edges if isinstance(self._edges, str) else None
+        if via not in ("server", "file"):
             edges = read_edges(self._edges, self.ids, rois=self.rois, by_roi=self.by_roi)
         elif self.source is None:
             raise ValueError(f"Pass `edges=` with the connections of {self.dataset!r}.")
-        elif from_file:
-            if self.rois is not None or self.by_roi:
-                raise ValueError(
-                    'The file does not say where synapses are. Use `edges="server"` with `rois` '
-                    "and `by_roi`."
-                )
-            edges = self.source.connectivity.edges(self.ids, via="file")
         else:
-            edges = self.source.connectivity.edges(self.ids, rois=self.rois, by_roi=self.by_roi)
-        found = [edges[c][edges[c].isin(self.ids)].unique() for c in ("pre", "post")]
-        missing = ~np.isin(self.ids, np.concatenate(found))
-        if missing.all():
-            raise ValueError(
-                f"None of the {len(self):,} neurons in {self.name!r} have connections. Are the "
-                "IDs of the same version of the dataset?"
+            edges = self.source.connectivity.edges(
+                self.ids, via=via, rois=self.rois, by_roi=self.by_roi
             )
-        if missing.any() and not from_file:  # connecto has said so already
+
+        ids = pd.Index(self.ids)
+        found = np.zeros(len(ids) + 1, dtype=bool)  # the last is for others, which have index -1
+        for part in slices(edges):
+            for column in ("pre", "post"):
+                found[ids.get_indexer(part[column])] = True
+        missing = (~found[:-1]).sum()
+        if missing == len(ids):
+            raise ValueError(
+                f"None of the {missing:,} neurons in {self.name!r} have connections. Are the IDs "
+                "of the same version of the dataset?"
+            )
+        # connecto has warned already if the file does not cover all neurons
+        partial = edges.attrs.get("connecto", {}).get("partners", "all") != "all"
+        if missing and not partial:
             warnings.warn(
-                f"{missing.sum():,} of {len(self):,} neurons in {self.name!r} have no "
-                "connections.",
+                f"{missing:,} of {len(ids):,} neurons in {self.name!r} have no connections.",
                 stacklevel=3,
             )
         return edges
+
+
+def _recipe(labels, dataset) -> Recipe | None:
+    """Which annotations are labels, if they are."""
+    if labels is None:
+        return RECIPES.get(dataset)
+    if isinstance(labels, str):
+        labels = [labels]
+    if isinstance(labels, (list, tuple)):
+        return Recipe(columns=dict.fromkeys(labels, dataset))
+    return labels if isinstance(labels, Recipe) else None
 
 
 def _are_ids(x) -> bool:
@@ -179,11 +181,3 @@ def _are_ids(x) -> bool:
     if x.dtype.kind == "f":
         raise TypeError("IDs must be whole numbers, as decimals cannot hold large ones exactly.")
     return x.dtype.kind in "iu"
-
-
-def _better_source(dataset) -> str:
-    return (
-        ' `co.Hemibrain(annotations="github")` has them.'
-        if dataset is not None and dataset.name == "hemibrain"
-        else ""
-    )

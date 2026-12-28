@@ -7,14 +7,13 @@ Labels are a plain table with one row per label of a neuron:
 | `dataset`, `id` | The neuron |
 | `label` | For example "DA1_lPN" |
 | `source` | Where it is from, which is usually a column of the annotations |
-| `vocabulary` | Whose name it is. The male CNS, for one, also has FlyWire's names for its neurons |
+| `vocabulary` | Whose name it is, such as FlyWire's. Empty for groups of neurons without a name |
 
-A neuron's most specific label comes first. Change the table, or make your own, to change how
-neurons are matched.
+A neuron's most specific label comes first.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -34,15 +33,28 @@ class Recipe:
         groups: If given, neurons that were grouped but not named get labels that start with
             this. Such a group has the ID of one of its neurons, in the column `group` or as
             an instance such as "10063_L".
+        hint: Where to find columns that are missing from some sources of annotations.
     """
 
     columns: Mapping[str, str]
-    too_coarse: frozenset[str] = field(default_factory=frozenset)
+    too_coarse: frozenset[str] = frozenset()
     groups: str = ""
+    hint: str = ""
+
+    def find(self, annotations: pd.DataFrame) -> dict[str, str]:
+        """The columns that are there, by their name in the recipe.
+
+        Sources of the same annotations write them as "flywireType" or "flywire_type".
+        """
+        there = {_plain(c): c for c in reversed(annotations.columns)}
+        return {c: there[_plain(c)] for c in self.columns if _plain(c) in there}
 
 
 RECIPES = {
-    "hemibrain": Recipe(columns={"type": "hemibrain", "morphology_type": "hemibrain"}),
+    "hemibrain": Recipe(
+        columns={"type": "hemibrain", "morphology_type": "hemibrain"},
+        hint='`co.Hemibrain(annotations="github")` has all of them.',
+    ),
     "malecns": Recipe(
         columns={
             "type": "malecns",
@@ -67,35 +79,30 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
         recipe: Which columns are labels.
         dataset: Name of the dataset, for the table.
     """
-    parts = {c: annotations[c] for c in recipe.columns if c in annotations}
-    if not parts:
+    found = recipe.find(annotations)
+    if not found:
         raise ValueError(
             f"The annotations of {dataset} have none of the columns {', '.join(recipe.columns)}. "
             f"Say where the labels are, for example with `labels=\"type\"`. There are: "
             f"{', '.join(map(str, annotations.columns))}."
         )
+    parts = {name: annotations[column] for name, column in found.items()}
+    vocabulary = {name: recipe.columns[name] for name in found}
     if recipe.groups:
-        parts |= _group_labels(annotations, recipe.groups)
+        for name, groups in _group_labels(annotations, recipe.groups).items():
+            parts[f"unnamed {name}"] = groups
 
-    table = pd.concat(
-        [
-            pd.DataFrame(
-                {
-                    "dataset": dataset,
-                    "id": annotations["id"].to_numpy(),
-                    "label": labels.to_numpy(),
-                    "source": column,
-                    "vocabulary": recipe.columns.get(column, dataset),
-                }
-            )
-            for column, labels in parts.items()
-        ],
-        ignore_index=True,
-    )
-    table = table[table.label.notna()]
+    table = pd.DataFrame({"id": annotations["id"], **parts})
+    table = table.melt("id", var_name="source", value_name="label").dropna(subset="label")
+    table["dataset"] = dataset
+    table["vocabulary"] = table.source.map(vocabulary)
     table["label"] = table.label.astype(str).str.strip()
     bad = table.label.isin(recipe.too_coarse) | (table.label == "")
-    return table[~bad].reset_index(drop=True)
+    return table.loc[~bad, COLUMNS].reset_index(drop=True)
+
+
+def _plain(column) -> str:
+    return str(column).replace("_", "").lower()
 
 
 def _group_labels(annotations: pd.DataFrame, prefix: str) -> dict[str, pd.Series]:
