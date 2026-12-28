@@ -43,7 +43,7 @@ dependencies = [
 [project.optional-dependencies]
 knn = ["pynndescent"]
 graph = ["scikit-network"]
-dev = ["pytest>=8.0", "ruff>=0.15", "scikit-network"]
+dev = ["cocoa[graph]", "pytest>=8.0", "ruff>=0.15"]
 
 [project.urls]
 Repository = "https://github.com/flyconnectome/cocoa"
@@ -52,22 +52,17 @@ Repository = "https://github.com/flyconnectome/cocoa"
 path = "cocoa/__version__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["cocoa"]
-exclude = ["*.ipynb", "*.feather", "*.html"]
+include = ["cocoa/**/*.py"]
 
 [tool.hatch.build.targets.sdist]
-include = ["cocoa", "tests", "README.md", "LICENSE"]
-exclude = ["*.ipynb", "*.feather", "*.html"]
+include = ["cocoa/**/*.py", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
 markers = ["network: needs a network connection and logins (run with '-m network')"]
 addopts = "-m 'not network'"
 
 [tool.ruff]
-line-length = 88
-target-version = "py311"
 extend-exclude = ["*.ipynb"]
 
 [tool.ruff.lint]

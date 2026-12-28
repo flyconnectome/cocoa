@@ -180,6 +180,9 @@ Each phase ends with something that works. Phases 1 and 2 are independent of eac
   matrix, clusters. 1,120 neurons of 24 hemibrain types and their maleCNS counterparts, chosen
   to cover the different ways in which labels match. See `tools/make_reference.py`.
 - [x] Make the mapping reproducible. Labels of about 20 neurons changed between sessions.
+  Ties are now decided by the neurons involved, not by dataset names or unrelated neurons.
+  They remain arbitrary: 28 of 414 groups between hemibrain and maleCNS could equally well
+  be split differently.
 - [x] Set up tests and CI. Python 3.11 or newer from here on.
 
 ### 1. knnect

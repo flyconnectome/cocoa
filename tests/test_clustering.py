@@ -81,9 +81,11 @@ def test_features_are_sums_over_partners(pair, join):
 
 
 def test_unlabeled_partners(pair):
-    is_id = lambda cl: [":" in label for _, label in cl.vect_.columns]  # noqa: E731
-    assert not any(is_id(align(pair)))
-    assert any(is_id(align(pair, ignore_unlabeled=False)))
+    def has_ids(cl):
+        return any(":" in label for _, label in cl.vect_.columns)
+
+    assert not has_ids(align(pair))
+    assert has_ids(align(pair, ignore_unlabeled=False))
 
 
 def test_neurons_with_little_shared_connectivity_are_dropped(pair):

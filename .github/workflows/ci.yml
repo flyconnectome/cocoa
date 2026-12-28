@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: true
 
 jobs:
   lint:
@@ -55,7 +55,7 @@ jobs:
       - run: uv build
       - name: Check that the tag matches the version
         if: startsWith(github.ref, 'refs/tags/v')
-        run: test -f "dist/cocoa-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+        run: test -f dist/*-"${GITHUB_REF_NAME#v}"-py3-none-any.whl
       - uses: actions/upload-artifact@v4
         with:
           name: dist

@@ -90,14 +90,17 @@ def collapse_neuron_nodes(G):
         edges.source.isin([k for k, v in types.items() if v == "neuron"])
     ].copy()
 
+    # Groups are named after one of their neurons. The mapper breaks ties by name, so names
+    # must depend neither on other groups nor on the order in which we find them.
+    def name(group):
+        return f"group_{min(map(str, group))}"
+
     # If we have neurons from different datasets, we need to collapse them separately
     datasets = nx.get_node_attributes(G, "dataset")
     group2dataset = {}
     if datasets:
         to_collapse = []
-        # N.B. sorted because the numbers of the groups decide ties in the mapper, and the
-        # order of a set of strings changes between Python sessions
-        for ds in sorted(set(datasets.values())):
+        for ds in set(datasets.values()):
             # Get the nodes and their targets for this dataset
             node_edges_ds = node_edges[
                 node_edges.source.isin([k for k, v in datasets.items() if v == ds])
@@ -107,13 +110,7 @@ def collapse_neuron_nodes(G):
             this_to_collapse = (
                 grp.groupby(grp).apply(lambda x: tuple(x.index)).values.tolist()
             )
-            # Assign "group_i" labels to for each of the groups
-            group2dataset.update(
-                {
-                    f"group_{i + len(to_collapse)}": ds
-                    for i in range(len(this_to_collapse))
-                }
-            )
+            group2dataset.update({name(group): ds for group in this_to_collapse})
             to_collapse.extend(this_to_collapse)
     else:
         grp = node_edges.groupby("source").target.apply(tuple)
@@ -121,7 +118,7 @@ def collapse_neuron_nodes(G):
 
     # We could contract nodes in G now but that's painfully slow
     # Instead we will work on the edge list again
-    groups = {n: f"group_{i}" for i, group in enumerate(to_collapse) for n in group}
+    groups = {n: name(group) for group in to_collapse for n in group}
     edges["source_new"] = edges.source.map(lambda x: groups.get(x, x))
 
     # Group edges
@@ -133,9 +130,9 @@ def collapse_neuron_nodes(G):
     )
 
     # Set a bunch of node attributes
-    types = {f"group_{i}": "neuron" for i, group in enumerate(to_collapse)}
+    types = {name(group): "neuron" for group in to_collapse}
     nx.set_node_attributes(G_grp, types, "type")
-    sizes = {f"group_{i}": len(group) for i, group in enumerate(to_collapse)}
+    sizes = {name(group): len(group) for group in to_collapse}
     nx.set_node_attributes(G_grp, sizes, "size")
 
     # Copy over the dataset-related attributes (e.g. "FlyWire_in" or "FlyWire": True)
@@ -146,10 +143,7 @@ def collapse_neuron_nodes(G):
             )
             nx.set_node_attributes(G_grp, nx.get_node_attributes(G, f"{ds}"), f"{ds}")
 
-    ids = {
-        f"group_{i}": ",".join([str(n) for n in group])
-        for i, group in enumerate(to_collapse)
-    }
+    ids = {name(group): ",".join([str(n) for n in group]) for group in to_collapse}
     nx.set_node_attributes(G_grp, ids, "ids")
     if group2dataset:
         nx.set_node_attributes(G_grp, group2dataset, "dataset")

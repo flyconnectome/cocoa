@@ -1,53 +1,96 @@
-"""Runs the code from before the rework on the recorded inputs, without a network.
+"""Runs the code from before the rework, and returns its results as plain tables.
 
-Goes away together with that code. The recorded results stay: the new code has to give the
-same ones, or there has to be a reason.
+Goes away together with that code. The new code needs functions that return the same tables.
 """
 
-from pathlib import Path
+from contextlib import contextmanager
+from unittest.mock import patch
 
 import pandas as pd
 
 import cocoa as cc
 
 from cocoa.datasets import ds_utils, hemibrain, malecns
+from reference_data import read
 
-REFERENCE = Path(__file__).resolve().parent / "reference"
-
-
-def read(name):
-    return pd.read_parquet(REFERENCE / f"{name}.parquet")
+# Names of the old dataset classes, which are part of the keys in mappings
+NAMES = {"Hemibrain": "hemibrain", "MaleCNS": "malecns"}
 
 
+def live_datasets():
+    return cc.Hemibrain(meta_source="github"), cc.MaleCNS(meta_source="neuprint/male-cns:v1.0")
+
+
+@contextmanager
 def offline_datasets():
     """Hemibrain and male CNS with the recorded annotations and edges."""
-    ann = {n: read(f"{n}_annotations") for n in ("hemibrain", "malecns")}
+    ann = {name: read(f"{name}_annotations") for name in NAMES.values()}
 
-    for module in (ds_utils, hemibrain, malecns):
-        for name, key in (("_get_hemibrain_meta", "hemibrain"), ("_get_mcns_meta", "malecns")):
-            if hasattr(module, name):
-                setattr(module, name, _constant(ann[key].drop(columns="query")))
+    def recorded(name):
+        # A copy, because the old code changes these tables in place
+        return lambda *args, **kwargs: ann[name].drop(columns="query")
+
+    replaced = [
+        patch.object(module, function, recorded(name))
+        for name, function, own in (
+            ("hemibrain", "_get_hemibrain_meta", hemibrain),
+            ("malecns", "_get_mcns_meta", malecns),
+        )
+        for module in (ds_utils, own)
+    ]
+    replaced += [patch.object(cls, "neuprint_client", None) for cls in (cc.Hemibrain, cc.MaleCNS)]
+
+    _clear_caches()
+    for p in replaced:
+        p.start()
+    try:
+        yield tuple(_dataset(cls, ann) for cls in (cc.Hemibrain, cc.MaleCNS))
+    finally:
+        for p in replaced:
+            p.stop()
+        _clear_caches()
+
+
+def _dataset(cls, ann):
+    name = NAMES[cls.__name__]
+    edges = read(f"{name}_edges").rename(columns={"pre": "bodyId_pre", "post": "bodyId_post"})
+    return cls(label=name, cn_object=edges).add_neurons(ann[name].bodyId[ann[name]["query"]].values)
+
+
+def _clear_caches():
     for f in ("_get_hemibrain_types", "_get_mcns_types", "_get_hb_sides", "_get_mcns_sides"):
         getattr(ds_utils, f).cache_clear()
-
-    class Hemibrain(cc.Hemibrain):
-        neuprint_client = None
-
-    class MaleCNS(cc.MaleCNS):
-        neuprint_client = None
-
-    out = []
-    for cls, key in ((Hemibrain, "hemibrain"), (MaleCNS, "malecns")):
-        edges = read(f"{key}_edges").rename(columns={"pre": "bodyId_pre", "post": "bodyId_post"})
-        ds = cls(label=key, cn_object=edges)
-        out.append(ds.add_neurons(ann[key].bodyId[ann[key]["query"]].values))
-    return out
+    cc.GraphMapper._CACHE.clear()
 
 
-def _constant(table):
-    # The old code changes these tables in place
-    def get(*args, **kwargs):
-        return table.copy()
+def mapping(datasets, strict=False):
+    """`dataset, id, label` of all neurons with a label that exists in both datasets."""
+    labels = cc.GraphMapper(*datasets, strict=strict, verbose=False).compile().mappings_
+    keys = [key.split(":") for key in labels]
+    table = pd.DataFrame(
+        {
+            "dataset": [NAMES[name] for name, _ in keys],
+            "id": [int(i) for _, i in keys],
+            "label": list(labels.values()),
+        }
+    )
+    return table.sort_values(["dataset", "id"], ignore_index=True)
 
-    get.cache_clear = lambda: None
-    return get
+
+def align(datasets):
+    """The tables `neurons` (one row each), `features` (values above zero) and `linkage`."""
+    cl = cc.Clustering(*datasets).compile(verbose=False)
+    neurons = pd.DataFrame(
+        {
+            "dataset": cl.vect_sources_,
+            "id": cl.vect_.index,
+            "label": cl.vect_labels_,
+            "cn_frac": cl.cn_frac_.values,
+        }
+    )
+    features = cl.vect_.set_axis(pd.MultiIndex.from_frame(neurons[["dataset", "id"]]))
+    features.columns = features.columns.set_names(["direction", "label"])
+    features = features.stack(["direction", "label"], future_stack=True).rename("weight")
+    features = features[features > 0].sort_index().reset_index()
+    linkage = pd.DataFrame(cl.get_linkage("ward"), columns=["a", "b", "height", "size"])
+    return {"neurons": neurons, "features": features, "linkage": linkage}

@@ -60,12 +60,17 @@ def test_groups_and_instances():
     assert instances == {2: "mcns_instance_7", 7: "mcns_instance_7"}
 
 
-def test_neuron_groups_are_numbered_in_a_fixed_order():
-    # The numbers decide ties in the mapper, so they must not depend on the session
-    G = nx.DiGraph()
-    names = [f"dataset_{i}" for i in range(12)]
-    for i, name in enumerate(reversed(names)):
-        G.add_node(i, type="neuron", dataset=name)
-        G.add_edge(i, "T1", weight=1)
-    datasets = nx.get_node_attributes(collapse_neuron_nodes(G), "dataset")
-    assert [datasets[f"group_{i}"] for i in range(12)] == sorted(names)
+def test_names_of_neuron_groups_depend_only_on_their_neurons():
+    # The mapper breaks ties by these names
+    def names(neurons):
+        G = nx.DiGraph()
+        for neuron, dataset, label in neurons:
+            G.add_node(neuron, type="neuron", dataset=dataset)
+            G.add_edge(neuron, label, weight=1)
+        collapsed = collapse_neuron_nodes(G)
+        return {n: d["ids"] for n, d in collapsed.nodes(data=True) if "ids" in d}
+
+    few = names([("A:1", "a", "T1"), ("A:2", "a", "T1"), ("B:1", "b", "T1")])
+    assert few == {"group_A:1": "A:1,A:2", "group_B:1": "B:1"}
+    more = names([("A:0", "z", "T0"), ("A:1", "z", "T1"), ("A:2", "z", "T1"), ("B:1", "b", "T1")])
+    assert few.items() <= more.items()
