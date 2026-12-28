@@ -15,8 +15,10 @@ edit_uri = "edit/main/docs/"
 nav = [
   { "Getting started" = "index.md" },
   { "Concepts" = "concepts.md" },
+  { "Datasets" = "datasets.md" },
   { "Recipes" = "recipes.md" },
   { "Reference" = "reference.md" },
+  { "Coming from version 0.3" = "migration.md" },
   { "Plan" = "PLAN.md" },
 ]
 

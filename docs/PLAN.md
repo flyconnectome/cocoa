@@ -146,7 +146,7 @@ Each phase ends with something that works. Phases 1 and 2 are independent of eac
   [v0.3.0](https://github.com/flyconnectome/cocoa/releases/tag/v0.3.0) (also tagged `pre-rework`).
 - [x] Record results of today's cocoa on small fixed data, as a reference: mappings, feature
   matrix, clusters. 1,120 neurons of 24 hemibrain types and their maleCNS counterparts, chosen
-  to cover the different ways in which labels match. See `tools/make_reference.py`.
+  to cover the different ways in which labels match. See `tests/reference_data.py`.
 - [x] Make the mapping reproducible. Labels of about 20 neurons changed between sessions.
   Ties are now decided by the neurons involved, not by dataset names or unrelated neurons.
   They remain arbitrary: 28 of 414 groups between hemibrain and maleCNS could equally well
@@ -202,8 +202,7 @@ maintainers.
 
 - [x] `Neurons`, `Features`, `align`. Edges and labels are plain tables, as a wrapper added nothing.
 - [x] Recipes for hemibrain and maleCNS.
-- [x] `GraphMapper` working from a table of labels. It is `cocoa.mapping.GraphMapper` until the
-  old one goes in phase 5.
+- [x] `GraphMapper` working from a table of labels.
 - [x] First documentation pages. They are published once GitHub Pages is switched on.
 
 Done when: results match the reference from phase 0, or each difference is explained.

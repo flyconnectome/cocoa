@@ -5,6 +5,7 @@ The whole interface in short examples. They assume
 ```python
 import cocoa as cc
 import connecto as co
+import pandas as pd
 ```
 
 ## Choose neurons
@@ -16,7 +17,8 @@ cc.Neurons(co.MaleCNS(), [10001, 10002])                       # IDs
 cc.Neurons(co.MaleCNS(), ids, edges="file")                    # connections from the official file
 cc.Neurons(co.MaleCNS(), ids, edges="mine.feather")            # or from your own
 cc.Neurons(co.MaleCNS(), ids, rois=["LH(R)"])                  # synapses in one neuropil
-cc.Neurons("fish2", ids, edges="edges.feather", labels=types)  # without connecto
+cc.Neurons(co.Fish2(), "/MF_.*", labels="type")                # say what labels are
+cc.Neurons("mine", ids, edges="edges.feather", labels=types)   # without connecto
 
 n.ids, n.edges, n.labels, n.annotations                        # what is known
 ```
@@ -29,8 +31,10 @@ p = cc.align(a, b, split_by="side")         # and side
 p = cc.align(a)                             # a single dataset
 p = cc.align(a, b, mapper=table)            # your own shared labels: dataset, id, label
 
-from cocoa.mapping import GraphMapper
-p = cc.align(a, b, mapper=GraphMapper(synonyms={"Giant Fiber": "DNp01"}, exclude=["KC"]))
+mapper = cc.GraphMapper(synonyms={"Giant Fiber": "DNp01"}, exclude=["KC"])
+p = cc.align(a, b, mapper=mapper)
+p = cc.align(a, b, mapper=cc.GraphMapper(min_share=0.1))   # ignore more names that do not fit
+mapper.map(pd.concat([a.labels, b.labels]))                # only the shared labels
 ```
 
 ## Calculate

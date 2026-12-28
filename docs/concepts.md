@@ -15,8 +15,8 @@ CNS also has groups, which approximate types within the dataset and are usually 
 They get labels such as "mcns_group_10063", without a vocabulary. `Neurons.labels`
 is this table for *all* neurons of the dataset, because partners need labels, too.
 
-Which columns are labels depends on the dataset. cocoa has a [`Recipe`][cocoa.Recipe] for hemibrain
-and the male CNS. For others, or to change it, say so:
+Which columns are labels depends on the dataset. cocoa has a [`Recipe`][cocoa.Recipe] for the most
+common [datasets](datasets.md). For others, or to change it, say so:
 
 ```python
 cc.Neurons(ds, labels="type")                         # one column of the annotations
@@ -43,6 +43,11 @@ stay similar. So if both datasets tell PS008 from PS009, these stay apart.
 Leave out labels that are much broader than a type, such as classes. They tie many types together,
 which takes long to separate again.
 
+A single mistake can have the same effect. If one of 1,400 neurons of type KCg-m is called KCab in
+another dataset, all of both types are connected. Names that hardly any other neurons of the same type
+have are therefore ignored (`min_share`). This matters most for datasets that are still being annotated,
+such as BANC. If a shared label still combines more than 20 types of a dataset, you get a warning.
+
 Neurons that are left without a counterpart have no shared label. They can still be compared, by
 their partners, but do not count as partners themselves.
 
@@ -50,16 +55,14 @@ The result is in `p.mapping`. To see why neurons were matched, look at everythin
 connected with a label:
 
 ```python
-from cocoa.mapping import GraphMapper
-
-mapper = GraphMapper()
+mapper = cc.GraphMapper()
 G = mapper.graph(pd.concat([hb.labels, mcns.labels]), around="PS008")    # a networkx graph
 ```
 
 To change it, in order of effort:
 
 ```python
-mapper = GraphMapper(synonyms={"Giant Fiber": "DNp01"}, exclude=["KC"])
+mapper = cc.GraphMapper(synonyms={"Giant Fiber": "DNp01"}, exclude=["KC"])
 p = cc.align(hb, mcns, mapper=mapper)
 
 p = cc.align(hb, mcns, mapper=my_mapping)     # a table with dataset, id and label
@@ -74,7 +77,7 @@ With a single dataset, there is nothing to match, and each neuron gets its most 
 Groups are only used for neurons without a type. To compare neurons by these finer groups instead:
 
 ```python
-p = cc.align(mcns, mapper=GraphMapper(prefer_groups=True))
+p = cc.align(mcns, mapper=cc.GraphMapper(prefer_groups=True))
 ```
 
 The mapping can be used again, which saves the few seconds that it takes:
@@ -101,7 +104,7 @@ top of the dendrogram and splits it as long as both halves are balanced:
 | `"proportional"`, the default | about the same share of each group as among all neurons. If FlyWire has twice as many neurons as hemibrain, a good cluster has, too |
 | `"equal"` | about as many neurons of each group |
 
-`EqualBalance` and `ProportionalBalance` in `cocoa.clusters` have limits that can be changed, and
+`cc.EqualBalance` and `cc.ProportionalBalance` have limits that can be changed, and
 your own function works, too.
 
 An unbalanced split ends the search in that part of the dendrogram. If a type exists in one dataset
