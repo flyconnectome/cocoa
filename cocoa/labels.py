@@ -46,8 +46,9 @@ class Recipe:
 
         Sources of the same annotations write them as "flywireType" or "flywire_type".
         """
-        there = {_plain(c): c for c in reversed(annotations.columns)}
-        return {c: there[_plain(c)] for c in self.columns if _plain(c) in there}
+        there = {_plain(c): c for c in annotations.columns} | {c: c for c in annotations.columns}
+        found = {c: there.get(c, there.get(_plain(c))) for c in self.columns}
+        return {c: column for c, column in found.items() if column is not None}
 
 
 RECIPES = {
@@ -96,9 +97,25 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
     table = table.melt("id", var_name="source", value_name="label").dropna(subset="label")
     table["dataset"] = dataset
     table["vocabulary"] = table.source.map(vocabulary)
-    table["label"] = table.label.astype(str).str.strip()
-    bad = table.label.isin(recipe.too_coarse) | (table.label == "")
-    return table.loc[~bad, COLUMNS].reset_index(drop=True)
+    table = _clean(table)
+    return table[~table.label.isin(recipe.too_coarse)].reset_index(drop=True)
+
+
+def as_ids(values, what: str) -> np.ndarray:
+    """IDs as whole numbers."""
+    values = np.asarray(values)
+    if values.dtype.kind == "f":
+        # A table with missing IDs has decimals, too
+        raise TypeError(
+            f"{what} must be whole numbers, as decimals cannot hold large ones exactly. Read them "
+            'as "Int64" if some are missing.'
+        )
+    return values.astype(np.int64)
+
+
+def _clean(table):
+    table = table.assign(label=table.label.astype(str).str.strip())
+    return table.loc[table.label != "", COLUMNS].reset_index(drop=True)
 
 
 def _plain(column) -> str:
@@ -136,15 +153,13 @@ def as_labels(labels, dataset: str) -> pd.DataFrame:
         labels = pd.Series(labels, dtype=object).rename_axis("id").reset_index(name="label")
     if missing := {"id", "label"} - set(labels.columns):
         raise ValueError(f"The labels of {dataset} have no column {' or '.join(sorted(missing))}.")
-    labels = labels[labels.label.notna()].copy()
+    labels = labels.dropna(subset=["id", "label"])
     if "dataset" in labels:
         labels = labels[labels.dataset == dataset]
         if labels.empty:
             raise ValueError(f"None of the labels are for the dataset {dataset!r}.")
-    labels["dataset"] = dataset
+    labels = labels.assign(dataset=dataset, id=as_ids(labels.id, f"The IDs in labels of {dataset}"))
     for column, value in (("source", "user"), ("vocabulary", dataset)):
         if column not in labels:
             labels[column] = value
-    labels["id"] = labels.id.astype(np.int64)
-    labels["label"] = labels.label.astype(str)
-    return labels[COLUMNS].reset_index(drop=True)
+    return _clean(labels)

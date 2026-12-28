@@ -94,12 +94,15 @@ def align(
         raise TypeError(f"Expected `cc.Neurons(...)`, got {', '.join(wrong)}.")
     datasets = list(dict.fromkeys(n.dataset for n in neurons))
 
-    tables = [_table(n, split_by) for n in neurons]
+    mapped = mapper is not None and not isinstance(mapper, GraphMapper)
+    tables = [_table(n, split_by, mapped) for n in neurons]
     table = pd.concat(tables, ignore_index=True)
     if table.duplicated(["dataset", "id"]).any():
         raise ValueError("Some neurons are in several of the sets to align. Remove one of them.")
 
-    if mapper is None or isinstance(mapper, GraphMapper):
+    if not mapped:
+        if none := [n.name for n in neurons if n.labels.empty]:
+            raise ValueError(f"There are no labels for {' and '.join(none)}, so nothing can match.")
         # Two sets of neurons from one dataset usually have the same
         labels = pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates()
         mapping = (mapper or GraphMapper()).map(labels)
@@ -140,10 +143,12 @@ def align(
     return p
 
 
-def _table(neurons: Neurons, split_by) -> pd.DataFrame:
+def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
     table = pd.DataFrame({"dataset": neurons.dataset, "id": neurons.ids, "group": neurons.name})
-    first = neurons.labels.drop_duplicates("id").set_index("id").label
-    table["label"] = table.id.map(first)
+    table["label"] = None
+    if neurons.has_labels or not mapped:
+        first = neurons.labels.drop_duplicates("id").set_index("id").label
+        table["label"] = table.id.map(first)
     if split_by is None:
         return table
 

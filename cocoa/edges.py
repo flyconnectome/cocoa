@@ -65,6 +65,12 @@ def read_edges(
     if (rois is not None or by_roi) and not found["roi"]:
         raise ValueError(f"{what} does not say in which neuropil synapses are.")
 
+    for n in ("pre", "post"):
+        if pa.types.is_floating(data.schema.field(found[n]).type):
+            raise TypeError(
+                f"{what} has IDs with decimals in {found[n]}, which cannot hold large ones exactly. "
+                'Read them as "Int64" if some are missing.'
+            )
     columns = {n: pads.field(found[n]).cast(pa.int64()) for n in ("pre", "post")}
     keep = columns["pre"] != columns["post"]
     if ids is not None:
@@ -82,6 +88,8 @@ def read_edges(
         keys = [c for c in columns if c != "weight"]
         edges = edges.group_by(keys).aggregate([("weight", "sum")])
         edges = edges.rename_columns([*keys, "weight"]).select(list(columns))
+    if pc.any(pc.is_null(edges["weight"], nan_is_null=True)).as_py():
+        raise ValueError(f"{what} has connections without a {found['weight']}.")
     if len(edges) and pc.min(edges["weight"]).as_py() < 0:
         raise ValueError(f"{what} has connections with a negative number of synapses.")
     # As in connecto. Estimates, such as of synapses that were missed, can have decimals.

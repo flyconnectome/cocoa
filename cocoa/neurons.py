@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from .edges import read_edges, slices
-from .labels import RECIPES, Recipe, as_labels, make_labels
+from .labels import RECIPES, Recipe, as_ids, as_labels, make_labels
 
 if TYPE_CHECKING:
     import connecto
@@ -34,8 +34,8 @@ class Neurons:
         dataset: A dataset of connecto. For your own data, a name, together with `edges` and
             `labels`.
         neurons: IDs, or anything that connecto understands, such as a type, "/FC1.*" for a
-            pattern, or "superclass:cb_intrinsic" for the value of an annotation. All annotated
-            neurons if left out.
+            pattern, or "superclass:cb_intrinsic" for the value of an annotation. connecto
+            searches its own annotations for these. All annotated neurons if left out.
         edges: Where connections come from:
 
             - "server" asks the dataset's server, which suits up to a few thousand neurons.
@@ -81,7 +81,9 @@ class Neurons:
         return f"<Neurons {self.name!r}: {len(self):,} of {self.dataset}>"
 
     def _find(self, neurons) -> np.ndarray:
-        if self.source is not None and not _are_ids(neurons):
+        if neurons is None and "annotations" in vars(self):  # the user's
+            ids = self.annotations["id"]
+        elif self.source is not None and not _are_ids(neurons):
             ids = self.source.ids(neurons)
         elif neurons is None:
             ids = self.annotations["id"]
@@ -91,7 +93,7 @@ class Neurons:
             raise TypeError(
                 f"Give IDs of neurons, as cocoa cannot search {self.dataset!r} for {neurons!r}."
             )
-        ids = pd.unique(np.asarray(ids).astype(np.int64))
+        ids = pd.unique(as_ids(ids, "IDs"))
         if not len(ids):
             raise ValueError(f"No neurons in {self.dataset} match {neurons!r}.")
         return ids
@@ -111,6 +113,12 @@ class Neurons:
             fields = {"type": ("type",)}
         return self.source.annotations.get(fields=fields, verbose=False)
 
+    @property
+    def has_labels(self) -> bool:
+        """Whether anything is known about labels, without having to look."""
+        annotated = self.source is not None or "annotations" in vars(self)
+        return annotated if self.recipe else self._labels is not None
+
     @cached_property
     def labels(self) -> pd.DataFrame:
         """Labels of all neurons in the dataset. See `cocoa.labels` for the columns."""
@@ -122,12 +130,12 @@ class Neurons:
         if self.recipe is None:
             return as_labels(self._labels, self.dataset)
         missing = self.recipe.columns.keys() - self.recipe.find(self.annotations).keys()
-        if missing and self._labels is None:
-            warnings.warn(
-                f"The annotations of {self.dataset} have no {', '.join(sorted(missing))}, so fewer "
-                f"labels will match. {self.recipe.hint}",
-                stacklevel=3,
-            )
+        if missing:
+            message = f"The annotations of {self.dataset} have no {', '.join(sorted(missing))}"
+            if self._labels is not None:
+                there = ", ".join(map(str, self.annotations.columns))
+                raise ValueError(f"{message}. There are: {there}.")
+            warnings.warn(f"{message}, so fewer labels will match. {self.recipe.hint}", stacklevel=3)
         return make_labels(self.annotations, self.recipe, self.dataset)
 
     @cached_property
@@ -175,9 +183,5 @@ def _recipe(labels, dataset) -> Recipe | None:
 
 
 def _are_ids(x) -> bool:
-    if x is None or isinstance(x, str):
-        return False
-    x = np.atleast_1d(np.asarray(x))
-    if x.dtype.kind == "f":
-        raise TypeError("IDs must be whole numbers, as decimals cannot hold large ones exactly.")
-    return x.dtype.kind in "iu"
+    # Decimals, too, for which there is an explanation later on
+    return x is not None and np.asarray(x).dtype.kind in "iuf"

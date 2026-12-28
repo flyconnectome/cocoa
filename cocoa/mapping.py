@@ -30,7 +30,7 @@ class GraphMapper:
         exclude: Labels to ignore.
         keep: Labels to use even if not all datasets have them.
         names: What to call neurons that belong together: "first" uses the simplest of their
-            labels, and "all" lists all of them.
+            labels, and "all" lists all of them, separated by semicolons.
     """
 
     def __init__(
@@ -61,23 +61,20 @@ class GraphMapper:
             labels: Labels of all datasets, as in `Neurons.labels`. Use those of all neurons, not
                 only the ones to compare, as their partners need labels, too.
         """
+        n_datasets = labels.dataset.nunique()  # all of them, even if no label is left of one
         labels = self._prepare(labels)
-        n_datasets = labels.dataset.nunique()
         if n_datasets < 2:
             return self._most_specific(labels)
 
         neurons, whole = self._graph(labels)
         shared = []
-        for nodes in nx.connected_components(whole):
-            if len(_sizes(whole, nodes)) < n_datasets:
-                continue
-            G = self._without_dead_ends(_part(whole, nodes))
-            for part in _split(G):
-                # A compound label can hold a part together that has lost its neurons
-                for nodes in nx.connected_components(part):
-                    if len(_sizes(part, nodes)) == n_datasets:
-                        name = self._name(n for n in nodes if "dataset" not in part.nodes[n])
-                        shared += [(n, name) for n in nodes if "dataset" in part.nodes[n]]
+        for connected in _pieces(whole, n_datasets):
+            # Each step can leave several pieces, and some without neurons of all datasets
+            for piece in _pieces(self._without_dead_ends(connected), n_datasets):
+                for half in _split(piece):
+                    for G in _pieces(half, n_datasets):
+                        name = self._name(n for n, d in G.nodes(data=True) if "dataset" not in d)
+                        shared += [(n, name) for n, d in G.nodes(data=True) if "dataset" in d]
 
         shared = pd.DataFrame(shared, columns=["group", "label"], dtype=object)
         mapping = neurons.merge(shared, on="group")[["dataset", "id", "label"]]
@@ -94,10 +91,15 @@ class GraphMapper:
         as `size` and their IDs as `ids`. The other nodes are labels.
         """
         around = _as_list(around)
-        neurons, G = self._graph(self._prepare(labels))
-        if missing := [label for label in around if label not in G]:
+        labels = self._prepare(labels)
+        neurons, G = self._graph(labels)
+        prefixes = labels.prefix.unique()
+        found = {label: [p + label for p in prefixes if p + label in G] for label in around}
+        if missing := [label for label, nodes in found.items() if not nodes]:
             raise ValueError(f"No neuron is labelled {', '.join(map(repr, missing))}.")
-        nodes = set().union(*(nx.node_connected_component(G, label) for label in around))
+        nodes = set()
+        for node in itertools.chain(*found.values()):
+            nodes |= nx.node_connected_component(G, node)
         G = _part(G, nodes)
         ids = neurons[neurons.group.isin(nodes)].groupby("group").id.apply(list)
         nx.set_node_attributes(G, ids.to_dict(), "ids")
@@ -112,12 +114,12 @@ class GraphMapper:
         return labels
 
     def _most_specific(self, labels):
-        """The label with the fewest neurons. Named ones win over groups of unnamed neurons."""
+        """The name with the fewest neurons, or the group if a neuron has no name."""
         labels = labels.drop_duplicates(["dataset", "id", "label"])
         n = labels.label.map(labels.label.value_counts())
         labels = labels.assign(n=n, unnamed=labels.vocabulary.isna())
         # Stable, so that the first column wins if there is no other difference
-        labels = labels.sort_values(["n", "unnamed"], kind="stable")
+        labels = labels.sort_values(["unnamed", "n"], kind="stable")
         labels = labels.drop_duplicates(["dataset", "id"])[["dataset", "id", "label"]]
         return labels.sort_values(["dataset", "id"], ignore_index=True)
 
@@ -149,6 +151,7 @@ class GraphMapper:
                 (prefix + label, prefix + part, n)
                 for (prefix, label), n in compound.items()
                 for part in _parts(label)
+                if part not in self.exclude
             ],
             columns=names,
         )
@@ -172,19 +175,24 @@ class GraphMapper:
     def _without_dead_ends(self, G):
         """Only the labels that connect neurons of different datasets."""
         neurons = {n: d["dataset"] for n, d in G.nodes(data=True) if "dataset" in d}
+        # Paths start at a copy of a neuron. Without `allow_indirect`, one cannot leave the others.
+        H = nx.DiGraph(G) if self.allow_indirect else nx.DiGraph()
+        for a, b in itertools.chain(G.edges, ((b, a) for a, b in G.edges)):
+            H.add_edge(("start", a) if a in neurons else a, b)
         keep = set()
         for start, dataset in neurons.items():
-            for end, paths in nx.single_source_all_shortest_paths(G, start):
-                if neurons.get(end, dataset) == dataset:
-                    continue
-                for path in paths:
-                    if self.allow_indirect or neurons.keys().isdisjoint(path[1:-1]):
-                        keep.update(path)
+            for end, paths in nx.single_source_all_shortest_paths(H, ("start", start)):
+                if neurons.get(end, dataset) != dataset:
+                    keep.add(start)
+                    keep.update(node for path in paths for node in path[1:])
         return _part(G, keep)
 
     def _name(self, labels):
+        labels = set(labels)
         if self.names == "all":
-            return ",".join(sorted({p.strip() for label in labels for p in label.split(",")}))
+            # Without compound labels that say nothing new
+            known = {x for x in labels if x.count(",") and labels.issuperset(_parts(x) or [None])}
+            return "; ".join(sorted(labels - known))
         return min(labels, key=lambda x: (x.count(","), x))
 
 
@@ -197,7 +205,7 @@ def _parts(label: str) -> list[str]:
 
     Not everything with a comma is one: "(M_adPNm4,M_adPNm5)b", "CB.FB3,4A9" and "P1_17a,b".
     """
-    parts = [p.strip() for p in label.split(",")]
+    parts = [p.strip() for p in label.split(",") if p.strip()]
     if label.startswith(("(", "CB.")) or any(len(p) == 1 for p in parts):
         return []
     return parts
@@ -209,6 +217,13 @@ def _part(G, nodes) -> nx.Graph:
     H.add_nodes_from((n, G.nodes[n]) for n in sorted(nodes))
     H.add_weighted_edges_from((a, b, w) for a, b, w in G.edges(H, data="weight") if b in H)
     return H
+
+
+def _pieces(G, n_datasets):
+    """The connected pieces of a graph that have neurons of all datasets."""
+    for nodes in nx.connected_components(G):
+        if len(_sizes(G, nodes)) == n_datasets:
+            yield _part(G, nodes)
 
 
 def _sizes(G, nodes) -> dict[str, int]:
@@ -230,8 +245,6 @@ def _split(G) -> list[nx.Graph]:
         return max(sizes.values()) / min(sizes.values())
 
     whole = _sizes(G, G)
-    if len(whole) < 2:
-        return [G]
     halves = nx.community.greedy_modularity_communities(G, best_n=2, weight="weight")
     if len(halves) < 2:
         return [G]

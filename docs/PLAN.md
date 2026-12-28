@@ -245,9 +245,9 @@ has the type CL090_d and is now called that. The old mapper called it CL090_c, b
 neurons apart that have the same labels in different columns.
 
 Live results differ from the old code in two known ways: connecto includes small fragments as
-partners, which lowers `cn_frac`, and it drops self-connections. With a single dataset, 2,222 of
-165,415 male CNS neurons get another label. Most used to be named after their group although an
-equally specific type exists.
+partners, which lowers `cn_frac`, and it drops self-connections. With a single dataset, neurons are only called after their group if they
+have no name. The old code named 27,149 male CNS neurons after their left/right pair, although
+they have a type.
 
 All of hemibrain and the central brain of the male CNS (57,561 neurons, 60 million connections)
 take 9 s and 4.4 GB of memory, most of it for loading the connections.

@@ -102,7 +102,7 @@ def test_only_labels_that_all_datasets_have():
 def test_compound_labels_match_their_parts():
     table = labels(a={1: "PS008", 2: "PS009"}, b={1: "PS008,PS009"})
     assert mapped(table) == dict.fromkeys(["a1", "a2", "b1"], "PS008")
-    assert mapped(table, names="all") == dict.fromkeys(["a1", "a2", "b1"], "PS008,PS009")
+    assert mapped(table, names="all") == dict.fromkeys(["a1", "a2", "b1"], "PS008; PS009")
 
 
 @pytest.mark.parametrize("label", ["P1_17a,b", "CB.FB3,4A9", "(M_adPNm4,M_adPNm5)b"])
@@ -132,6 +132,39 @@ def test_strict_mapping_compares_within_a_vocabulary():
 def test_strict_compound_labels_keep_their_vocabulary(vocabulary):
     table = labels(a={1: "PS009"}, b={1: "PS008,PS009"}).assign(vocabulary=vocabulary)
     assert mapped(table, strict=True) == dict.fromkeys(["a1", "b1"], f"{vocabulary}:PS009")
+
+
+def test_groups_that_were_split_have_different_names():
+    """They were called LC24,LC25 both, and so became one label again."""
+    fine = {i: ["LC24" if i < 4 else "LC25", "LC24,LC25"] for i in range(8)}
+    found = mapped(labels(a=fine, b=fine), names="all")
+    assert found["a1"] == found["b1"] != found["a5"] == found["b5"]
+
+
+def test_other_types_do_not_get_in_the_way_of_a_split():
+    """U is connected through G only, and its proportions used to prevent the split of T1."""
+    a = {1: ["Ta1", "T1", "G"], 2: ["Ta2", "T1", "G"], 3: ["U", "G"]}
+    b = {1: ["Ta1", "T1"], 2: ["Ta2", "T1"]} | {i: "U" for i in range(10, 20)}
+    found = mapped(labels(a=a, b=b))
+    assert found["a1"] == found["b1"] != found["a2"] == found["b2"]
+
+
+@pytest.mark.parametrize("a, b", [("PS100,", "LC200,"), ("PS100,,PS101", "LC200,,LC201")])
+def test_stray_commas(a, b):
+    assert mapped(labels(a={1: a}, b={1: b})) == {}
+    assert len(mapped(labels(a={1: a}, b={1: "PS100"}))) == 2
+
+
+def test_excluded_parts_of_compound_labels():
+    table = labels(a={1: "KC1,PS009"}, b={1: "KC1,PS010"})
+    assert len(mapped(table)) == 2
+    assert mapped(table, exclude="KC1") == {}
+
+
+def test_other_neurons_do_not_hide_a_match():
+    """The way from a1 to b1 is shorter through a2, which is not allowed."""
+    a, b = {1: "X1,X2", 2: ["X1,X2", "ZZ"]}, {1: ["Y1,Y2", "ZZ"]}
+    assert set(mapped(labels(a=a, b=b), synonyms={"X1": "Y1"})) == {"a1", "a2", "b1"}
 
 
 def test_synonyms_and_excluded_labels():
@@ -169,6 +202,12 @@ def test_one_dataset_uses_the_most_specific_labels():
     assert mapped(table) == {"a1": "MeTu4e", "a2": "MeTu4e", "a3": "MeTu4"}
 
 
+def test_one_dataset_prefers_names_to_groups():
+    table = labels(a={i: ["AVLP040", f"mcns_group_{i // 2}"] for i in range(4)} | {9: "mcns_group_9"})
+    table["vocabulary"] = table.vocabulary.where(~table.label.str.startswith("mcns"))
+    assert set(mapped(table).values()) == {"AVLP040", "mcns_group_9"}
+
+
 def test_the_graph_shows_why_neurons_match():
     table = labels(a={1: "PS008", 2: "PS008"}, b={7: "PS008,PS009"})
     G = GraphMapper().graph(table, around="PS009")
@@ -176,6 +215,7 @@ def test_the_graph_shows_why_neurons_match():
     assert sorted(d["ids"] for _, d in G.nodes(data=True) if "ids" in d) == [[1, 2], [7]]
     with pytest.raises(ValueError, match="No neuron is labelled 'PS010'"):
         GraphMapper().graph(table, around="PS010")
+    assert "a:PS009" in GraphMapper(strict=True).graph(table.assign(vocabulary="a"), "PS009")
 
 
 def test_recipe_for_the_male_cns():
@@ -203,6 +243,12 @@ def test_annotations_can_be_spelled_differently():
     ann = pd.DataFrame({"id": [1], "type": ["A"], "flywire_type": ["B"], "hemibrain_type": ["C"]})
     found = cc.make_labels(ann, cc.RECIPES["malecns"], "malecns")
     assert found.source.tolist() == ["type", "flywireType", "hemibrainType"]
+
+
+def test_exact_names_of_columns_come_first():
+    ann = pd.DataFrame({"id": [1], "cell_type": ["A"], "cellType": ["B"]})
+    for column, label in (("cellType", "B"), ("cell_type", "A")):
+        assert cc.make_labels(ann, cc.Recipe({column: "x"}), "x").label.tolist() == [label]
 
 
 def test_only_groups_count_as_unnamed():
@@ -246,6 +292,10 @@ def test_estimated_weights_keep_their_decimals():
 
 
 def test_edges_that_cannot_be_read(tmp_path):
+    with pytest.raises(TypeError, match="IDs with decimals in pre"):
+        cc.read_edges(EDGES.assign(pre=[1, 1, 1, 2, None]))
+    with pytest.raises(ValueError, match="connections without a weight"):
+        cc.read_edges(EDGES.drop(columns="roi").assign(weight=[1, 2, 3, None, 4]))
     with pytest.raises(ValueError, match="no column for post and weight. It has: pre, to"):
         cc.read_edges(pd.DataFrame({"pre": [1], "to": [2]}))
     with pytest.raises(ValueError, match="does not say in which neuropil"):
@@ -324,6 +374,7 @@ def test_neurons_that_are_not_in_the_file(partners, warned, recwarn):
     {1: "T1", 2: "T2"},
     pd.Series({1: "T1", 2: "T2"}),
     pd.DataFrame({"id": [1, 2, 3], "label": ["T1", "T2", None]}),
+    {1: " T1", 2: "T2 ", 3: "", 4: " "},
     pd.DataFrame({"dataset": ["me", "me", "you"], "id": [1, 2, 3], "label": ["T1", "T2", "T3"]}),
 ])
 def test_labels_of_your_own(given):
@@ -340,7 +391,8 @@ def test_columns_as_labels():
 
 @pytest.mark.parametrize("args, kwargs, attribute, error", [
     ((), {}, "labels", "does not know which annotations of me are labels"),
-    ((), {"labels": "typo"}, "labels", "none of the columns typo.*There are: id, type"),
+    ((), {"labels": "typo"}, "labels", "annotations of me have no typo. There are: id, type"),
+    ((), {"labels": ["type", "typo"]}, "labels", "annotations of me have no typo"),
     ((), {"labels": {1: "T"}}, "edges", "Pass `edges=`"),
     (([5, 6],), {"edges": EDGES}, "edges", "None of the 2 neurons in 'me' have connections"),
 ])
@@ -351,7 +403,17 @@ def test_what_is_missing_is_explained(args, kwargs, attribute, error):
         getattr(n, attribute)
 
 
+def test_annotations_of_your_own():
+    """All neurons are then those in the table, not all that connecto has."""
+    ann = pd.DataFrame({"id": [7, 8], "type": ["T1", "T2"], "morphology_type": ["T1", "T2"]})
+    n = cc.Neurons(FakeDataset(), annotations=ann)
+    assert n.ids.tolist() == [7, 8] and n.labels.id.unique().tolist() == [7, 8]
+    assert cc.Neurons(FakeDataset(), "/T.*", annotations=ann).ids.tolist() == [1, 2]
+
+
 def test_ids_must_be_exact():
+    with pytest.raises(TypeError, match="IDs in labels of me must be whole numbers"):
+        cc.Neurons("me", [1], labels={720575940604407468.0: "T"}).labels  # noqa: B018
     with pytest.raises(TypeError, match="whole numbers"):
         cc.Neurons("me", [720575940604407468.0], edges=EDGES)
     assert cc.Neurons("me", [2, 1, 2], edges=EDGES).ids.tolist() == [2, 1]
@@ -443,6 +505,23 @@ def test_a_mapping_of_your_own():
     mapping = pd.DataFrame({"dataset": ["x"] * 2 + ["y"] * 2, "id": [3, 4, 3, 4], "label": "partner"})
     p = cc.align(made_up("x"), made_up("y"), mapper=mapping, verbose=False)
     assert table(p).to_dict("list") == {"down partner": [3, 0, 3, 0]}
+
+
+def test_a_mapping_is_enough():
+    """There is no need for labels of the neurons themselves then."""
+    x = cc.Neurons("x", [1, 2], edges=made_up("x").edges)
+    mapping = pd.DataFrame({"dataset": "x", "id": [3, 4], "label": "P"})
+    p = cc.align(x, mapper=mapping, verbose=False)
+    assert table(p).to_dict("list") == {"down P": [3, 0]} and p.neurons.label.isna().all()
+
+
+def test_a_dataset_without_labels():
+    """Its neurons cannot match. Those of the others used to be compared among themselves."""
+    with pytest.raises(ValueError, match="There are no labels for y"):
+        cc.align(made_up("x"), made_up("y", labels={}))
+    y = made_up("y", labels={1: "KC"})
+    with pytest.raises(ValueError, match="No label is shared"):
+        cc.align(made_up("x"), y, mapper=GraphMapper(exclude="KC"))
 
 
 def test_mistakes_when_aligning():
