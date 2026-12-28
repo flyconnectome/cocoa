@@ -6,6 +6,7 @@ sea-serpent
 seaborn
 matplotlib
 fafbseg >= 3.0.0
+pytz
 requests
 umap-learn
 neuprint-python
