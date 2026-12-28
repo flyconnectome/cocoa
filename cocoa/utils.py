@@ -95,7 +95,9 @@ def collapse_neuron_nodes(G):
     group2dataset = {}
     if datasets:
         to_collapse = []
-        for ds in set(datasets.values()):
+        # N.B. sorted because the numbers of the groups decide ties in the mapper, and the
+        # order of a set of strings changes between Python sessions
+        for ds in sorted(set(datasets.values())):
             # Get the nodes and their targets for this dataset
             node_edges_ds = node_edges[
                 node_edges.source.isin([k for k, v in datasets.items() if v == ds])
