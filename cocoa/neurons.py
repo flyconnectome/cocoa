@@ -178,6 +178,9 @@ class Neurons:
             )
         # connecto has warned already if the file does not cover all neurons
         partial = edges.attrs.get("connecto", {}).get("partners", "all") != "all"
+        # These cannot be saved as Parquet, as they have a date
+        edges = edges.copy(deep=False)
+        edges.attrs = {}
         if missing and not partial:
             warnings.warn(
                 f"{missing:,} of {len(ids):,} neurons in {self.name!r} have no connections.",

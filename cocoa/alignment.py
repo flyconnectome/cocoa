@@ -99,21 +99,22 @@ def align(
 def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
     table = pd.DataFrame({"dataset": neurons.dataset, "id": neurons.ids, "group": neurons.name})
     table["label"] = None
-    if neurons._has_labels or not mapped:
+    known = None
+    if neurons._has_annotations:
+        try:
+            known = _of(table.id, neurons.annotations)
+        except Exception as e:
+            if split_by is not None or not (mapped or neurons._recipe is None):
+                raise
+            # Good to have, but not needed if labels are the user's
+            warnings.warn(f"There are no annotations for {neurons.name!r}, as this failed: {e}", stacklevel=3)
+    if not mapped or ((known is not None or neurons._recipe is None) and neurons._has_labels):
         labels = neurons.labels[neurons.labels.id.isin(neurons.ids)]
         table["label"] = _of(table.id, labels).label
         # What others call it, which helps to judge the results
         for vocabulary, names in labels[~labels.own].groupby("vocabulary"):
             table[f"label_{vocabulary}"] = _of(table.id, names).label
-    if neurons._has_annotations:
-        try:
-            known = _of(table.id, neurons.annotations)
-        except Exception as e:
-            if split_by is not None:
-                raise
-            # Good to have, but not needed for neurons with labels of your own
-            warnings.warn(f"There are no annotations for {neurons.name!r}, as this failed: {e}", stacklevel=3)
-            return table
+    if known is not None:
         for column in known.columns.intersection(KNOWN):
             table[column] = known[column].astype(object)
     if split_by is None:

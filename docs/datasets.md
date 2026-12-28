@@ -12,8 +12,8 @@ used. For these, cocoa also knows which annotations are labels:
 | `co.BANC()` | types, and names in FlyWire, hemibrain, the male CNS and MANC | no |
 | `co.Aedes()` | types, names in FlyWire, and groups. For members of the project only | no |
 
-Very broad labels, such as "KC", and placeholders, such as "TBD" or "SNxxxx", are ignored. So are
-guesses that nobody has checked, which start with "auto:" in one of the tables for BANC.
+Very broad labels, such as "KC", and placeholders, such as "SNxxxx" or "R7_unclear", are ignored. So
+are guesses that nobody has checked, which start with "auto:" in one of the tables for BANC.
 
 `cc.RECIPES` has all of this as data. To change it:
 

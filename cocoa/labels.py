@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import KW_ONLY, dataclass
 
+import numpy as np
 import pandas as pd
 
 from .ids import with_ids
@@ -88,8 +89,8 @@ class Recipe:
         return found
 
 
-# For sensory neurons and others without a type
-UNKNOWN = "TBD SNxxxx SNppxx SNxxx SAxxxx SAxxx undefined".split()
+# For neurons without a type, such as "SNtaxx" and "R7_unclear". "SNxx04" is a type, though.
+UNKNOWN = ["TBD", "undefined", r"/S[NA][a-z]*xx(_|$)", "/.*(unclear|unknown)"]
 
 RECIPES = {
     # The labels without suffix are its morphology types, which neuPrint does not have. The rule
@@ -117,7 +118,7 @@ RECIPES = {
             "hemibrain_type": "hemibrain",
         },
         optional=["malecns_type"],  # only in FlyTable
-        exclude=["mAL", "mAL1,mAL2A,mAL2B,mAL3A,mAL3B,mAL4,mAL5A,mAL5B,mAL6"],
+        exclude=["mAL", "mAL1,mAL2A,mAL2B,mAL3A,mAL3B,mAL4,mAL5A,mAL5B,mAL6", *UNKNOWN],
     ),
     "manc": Recipe(columns={"type": "manc"}, exclude=UNKNOWN, groups="manc"),
     # Names as in CAVE, in FlyTable and in neuPrint
@@ -130,8 +131,7 @@ RECIPES = {
             ("hemibrain_121_cell_type", "hemibrain_cell_type"): "hemibrain",
         },
         exclude=[
-            *"KC ORN PAM JO CS FS sensory_fragment unknown_sensory unknown_antennal_sensory".split(),
-            "unknown_maxillary-labial_sensory", *UNKNOWN, "/auto:",
+            *"KC ORN PAM JO CS FS sensory_fragment".split(), *UNKNOWN, "/auto:",
         ],
     ),
     "aedes": Recipe(
@@ -237,8 +237,10 @@ def _group_labels(annotations: pd.DataFrame, recipe: Recipe) -> dict[str, pd.Ser
 
 
 def _whole(numbers) -> pd.Series:
-    """Also if they are text, as in FlyTable."""
-    return pd.to_numeric(numbers).astype("Int64")
+    """Also if they are text, as in FlyTable. Not by way of decimals, which cannot hold large IDs."""
+    if not pd.api.types.is_numeric_dtype(numbers):
+        numbers = pd.to_numeric(numbers.astype("string"))
+    return numbers.astype("Int64")
 
 
 def as_labels(labels, dataset: str) -> pd.DataFrame:
@@ -256,6 +258,11 @@ def as_labels(labels, dataset: str) -> pd.DataFrame:
     for column, value in (("source", "user"), ("vocabulary", dataset)):
         if column not in labels:
             labels[column] = value
-    if "own" not in labels:
-        labels["own"] = labels.vocabulary == dataset
-    return _clean(labels)
+    return _clean(with_own(labels))
+
+
+def with_own(labels: pd.DataFrame) -> pd.DataFrame:
+    """Labels with the column `own`, which can be missing in tables of the user, or in part of them."""
+    by_name = labels.vocabulary == labels.dataset
+    own = labels.own if "own" in labels else pd.Series(None, labels.index, dtype=object)
+    return labels.assign(own=np.where(own.isna(), by_name, own).astype(bool))

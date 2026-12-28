@@ -47,9 +47,9 @@ which takes long to separate again.
 A single mistake can have the same effect. If one of 1,400 neurons of type KCg-m is called KCab in
 another dataset, all of both types are connected. A name from another dataset is therefore ignored if
 it is rare for a type *and* that type is rare among all neurons with this name. If the name clearly
-belongs to another type, the second is enough. "Rare" is less than 5%, or `min_share`. This matters
-most for datasets that are still being annotated, such as BANC. If a shared label still combines more
-than 20 types of a dataset, you get a warning.
+belongs to another type, the second is enough, unless several neurons of this type agree on it. "Rare"
+is less than 5%, or `min_share`. This matters most for datasets that are still being annotated, such
+as BANC. If a shared label still combines more than 20 types of a dataset, you get a warning.
 
 Neurons that are left without a counterpart have no shared label. They can still be compared, by
 their partners, but do not count as partners themselves.
@@ -76,8 +76,8 @@ datasets use the same name for different neurons, but finds fewer matches.
 
 When several ways to split a group are equally good, the choice is arbitrary, but always the same.
 
-With a single dataset, there is nothing to match, and each neuron gets its most specific label.
-Groups are only used for neurons without a type. To compare neurons by these finer groups instead:
+With a single dataset, there is nothing to match, and each neuron gets its most specific label from
+the dataset itself. Names in other datasets and groups are only used for neurons without a type. To compare neurons by these finer groups instead:
 
 ```python
 p = cc.align(mcns, mapper=cc.GraphMapper(prefer_groups=True))

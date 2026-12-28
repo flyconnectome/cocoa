@@ -9,7 +9,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-from .labels import as_list, split, without
+from .labels import as_list, split, with_own, without
 
 __all__ = ["GraphMapper"]
 
@@ -26,8 +26,8 @@ class GraphMapper:
     p = cc.align(hb, mcns, mapper=mapper)
     ```
 
-    With a single dataset, each neuron gets its most specific label, which is the one that the
-    fewest neurons have.
+    With a single dataset, each neuron gets its most specific label, which is the one of the dataset
+    itself that the fewest neurons have.
 
     Args:
         strict: Only match labels of the same vocabulary. The hemibrain type "PS008" then
@@ -40,8 +40,9 @@ class GraphMapper:
             labels, and "all" lists all of them, separated by semicolons.
         min_share: Ignore a name from another dataset if it does not fit the type of a neuron: less
             than this share of the neurons with this name have this type, and the name is just as
-            rare within the type or mostly belongs to another one. These are mistakes in most
-            cases, and a single one can tie two large types together. 0 to use all names.
+            rare within the type, or mostly belongs to another one without being common in this
+            one. These are mistakes in most cases, and a single one can tie two large types
+            together. 0 to use all names.
         prefer_groups: With a single dataset, treat groups like any other label. They approximate
             types within the dataset, and are usually finer than those. By default, they are only
             used for neurons without a type.
@@ -125,9 +126,7 @@ class GraphMapper:
 
     def _prepare(self, labels):
         """Without labels to ignore, and with the vocabulary in front if only that may match."""
-        if "own" not in labels:
-            labels = labels.assign(own=labels.vocabulary == labels.dataset)
-        labels = without(labels, self.exclude)
+        labels = without(with_own(labels), self.exclude)
         prefix = (labels.vocabulary.astype(str) + ":").where(labels.vocabulary.notna(), "")
         labels = labels.assign(plain=labels.label, prefix=prefix if self.strict else "")
         labels["label"] = labels.prefix + labels.plain
@@ -144,8 +143,11 @@ class GraphMapper:
 
         n, of_type, of_name = neurons(*name, "type"), neurons("dataset", "type"), neurons(*name)
         most = rows.assign(n=n).groupby(name).n.transform("max")
-        wrong = (n < self.min_share * of_name) & ((n < self.min_share * of_type) | (most > of_name / 2))
-        return np.isin(np.arange(len(labels)), rows.index[wrong & ~rows.own])
+        rare = n < self.min_share * of_type
+        # Several neurons do not have the same wrong name, if most of their type have it
+        elsewhere = (most > of_name / 2) & ((n < 2) | (n < of_type / 2))
+        wrong = (n < self.min_share * of_name) & (rare | elsewhere) & ~rows.own & ~rows.plain.isin(self.keep)
+        return np.isin(np.arange(len(labels)), rows.index[wrong])
 
     def _own_types(self, labels) -> pd.DataFrame:
         """What neurons are called in their own dataset, in the column `type`."""
@@ -165,12 +167,17 @@ class GraphMapper:
             )
 
     def _most_specific(self, labels):
-        """The label with the fewest neurons. Groups come last, or are only used for ties."""
+        """The label with the fewest neurons, if possible one of the dataset itself.
+
+        Names from other datasets are often only known for some neurons of a type, and would split
+        it. Groups come last, or are only used for ties.
+        """
         labels = labels.drop_duplicates(["dataset", "id", "label"])
         n = labels.label.map(labels.label.value_counts())
-        labels = labels.assign(n=n, group=labels.vocabulary.isna())
+        group = labels.vocabulary.isna()
+        labels = labels.assign(n=n, group=group, foreign=~labels.own & ~group)
         # Stable, so that the first column wins if there is no other difference
-        order = ["n", "group"] if self.prefer_groups else ["group", "n"]
+        order = ["foreign", "n", "group"] if self.prefer_groups else ["group", "foreign", "n"]
         labels = labels.sort_values(order, kind="stable")
         labels = labels.drop_duplicates(["dataset", "id"])[["dataset", "id", "label"]]
         return labels.sort_values(["dataset", "id"], ignore_index=True)
