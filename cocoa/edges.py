@@ -3,10 +3,13 @@
 from collections.abc import Iterable
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as pads
+
+from scipy.sparse import csr_matrix
 
 from .ids import as_ids
 
@@ -110,3 +113,24 @@ def slices(edges: pd.DataFrame, size: int = 4_000_000):
     """Parts of a table. Calculations on 100 million connections at once need a lot of memory."""
     for start in range(0, len(edges), size):
         yield edges.iloc[start : start + size]
+
+
+def count_partners(edges, ids, labelled, codes, n_labels):
+    """Synapses of each neuron per label of its partners, and its total number of synapses.
+
+    `codes` has the label of each neuron in `labelled`, as a number.
+    """
+    X = csr_matrix((len(ids), 2 * n_labels), dtype=np.float32)
+    total = np.zeros(len(ids))
+    for part in slices(edges):
+        for own, partner, first in (("pre", "post", 0), ("post", "pre", n_labels)):
+            row = ids.get_indexer(part[own])
+            mine = row >= 0
+            row, weight = row[mine], part["weight"].to_numpy()[mine]
+            total += np.bincount(row, weights=weight, minlength=len(ids))
+            label = labelled.get_indexer(part[partner].to_numpy()[mine])
+            known = label >= 0
+            # Whole numbers up to 16 million are exact, and it is what the calculations use
+            entries = weight[known].astype(np.float32), (row[known], first + codes[label[known]])
+            X += csr_matrix(entries, X.shape)
+    return X, total

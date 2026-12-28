@@ -6,13 +6,17 @@ import knnect
 import numpy as np
 import pandas as pd
 
-from scipy.sparse import csr_matrix, diags, hstack
+from scipy.sparse import csr_matrix, hstack
 from scipy.sparse.csgraph import connected_components
 
-from .features import Features
+from .edges import count_partners, slices
+from .features import Features, by_direction
 from .neurons import Neurons
 
 __all__ = ["Neighbors", "two_hop"]
+
+# Those that work for all steps, as Ward's method needs one of them
+METRICS = ("cosine", "euclidean")
 
 
 class Neighbors(NamedTuple):
@@ -30,6 +34,8 @@ class Neighbors(NamedTuple):
 
 
 def find_neighbors(X, k: int, groups, metric: str) -> Neighbors:
+    if metric not in METRICS:
+        raise ValueError(f"`metric` must be {' or '.join(METRICS)}, not {metric!r}.")
     indices, distances = knnect.neighbors(X, k, metric=metric, groups=groups)
     if metric == "cosine":
         # Neurons without anything in common are not neighbours, but would be listed if there
@@ -39,12 +45,23 @@ def find_neighbors(X, k: int, groups, metric: str) -> Neighbors:
     return Neighbors(indices, distances, metric)
 
 
+def as_table(nb: Neighbors) -> pd.DataFrame:
+    """Neighbours in the format of bigclust."""
+    names = _table_names(nb.indices.shape[1])
+    parts = [pd.DataFrame(x, columns=c) for x, c in zip((nb.indices, nb.distances), names)]
+    return pd.concat(parts, axis=1)
+
+
+def _table_names(k):
+    return [[f"nn_{what}_{i}" for i in range(1, k + 1)] for what in ("idx", "dist")]
+
+
 def as_neighbors(given, n: int) -> Neighbors:
-    """Neighbours from two arrays, or from a table as bigclust uses it."""
+    """Neighbours from two arrays, or from a table in the format of bigclust."""
     metric = "unknown"
     if isinstance(given, pd.DataFrame):
         k = sum(str(c).startswith("nn_idx_") for c in given)
-        names = [[f"nn_{what}_{i}" for i in range(1, k + 1)] for what in ("idx", "dist")]
+        names = _table_names(k)
         if not k or set(sum(names, [])) - set(given):
             raise ValueError("A table of neighbours needs the columns nn_idx_1, nn_dist_1 and so on.")
         indices, distances = (given[c].to_numpy() for c in names)
@@ -70,6 +87,16 @@ def as_neighbors(given, n: int) -> Neighbors:
     return Neighbors(indices.astype(np.int32), distances, metric)
 
 
+def rows_of(nb: Neighbors, rows: np.ndarray) -> Neighbors:
+    """The neighbours of some neurons among each other, with their new row numbers."""
+    new = np.full(len(nb.indices) + 1, -1, dtype=np.int32)  # the last is for -1, which means none
+    new[rows] = np.arange(len(rows))
+    indices, distances = new[nb.indices[rows]], nb.distances[rows].copy()
+    distances[indices < 0] = np.inf
+    order = np.argsort(distances, axis=1, kind="stable")
+    return Neighbors(*(np.take_along_axis(x, order, axis=1) for x in (indices, distances)), nb.metric)
+
+
 def two_hop(neurons: Neurons, keep: int = 200) -> Features:
     """Describe neurons by whom they reach, or are reached by, over one neuron in between.
 
@@ -80,26 +107,19 @@ def two_hop(neurons: Neurons, keep: int = 200) -> Features:
         neurons: Neurons of one dataset.
         keep: How many of the strongest partners of each neuron to keep per direction.
     """
-    edges = neurons.edges
     ids = pd.Index(neurons.ids)
-    partners = pd.Index(np.union1d(edges.pre.unique(), edges.post.unique()))
-    blocks, columns = [], []
-    for own, other, direction in (("pre", "post", "downstream"), ("post", "pre", "upstream")):
-        mine = ids.get_indexer(edges[own])
-        known = mine >= 0
-        shape = len(ids), len(partners)
-        entries = edges.weight[known], (mine[known], partners.get_indexer(edges[other][known]))
-        onward = csr_matrix(entries, shape, dtype=np.float32)
-        X = knnect.two_hop(onward[:, partners.get_indexer(ids)], onward, keep=keep)
-        used = np.flatnonzero(X.getnnz(axis=0))
-        blocks.append(X[:, used])
-        columns.append(pd.DataFrame({"direction": direction, "label": partners[used].astype(str)}))
-    return Features(hstack(blocks, format="csr"), pd.concat(columns, ignore_index=True))
+    some = [np.unique(part[["pre", "post"]]) for part in slices(neurons.edges)]
+    partners = pd.Index(np.unique(np.concatenate([ids, *some])))
+    n = len(partners)
+    X, _ = count_partners(neurons.edges, ids, partners, np.arange(n), n)
+    stops = partners.get_indexer(ids)
+    blocks = [knnect.two_hop(way[:, stops], way, keep=keep) for way in (X[:, :n], X[:, n:])]
+    return by_direction(hstack(blocks, format="csr"), partners.astype(str))
 
 
 def combine_features(features: dict[str, Features], weights) -> Features:
     """Side by side, so that similarities are the average of those of each kind."""
-    blocks = [_unit(f.X) * np.sqrt(w) for f, w in zip(features.values(), weights)]
+    blocks = [_unit(f.X, np.sqrt(w)) for f, w in zip(features.values(), weights)]
     columns = [f.columns.assign(kind=name) for name, f in features.items()]
     return Features(hstack(blocks, format="csr"), pd.concat(columns, ignore_index=True))
 
@@ -112,21 +132,22 @@ def combine_neighbors(neighbors: dict[str, Neighbors], features, weights) -> Nei
     """
     n = len(next(iter(neighbors.values())).indices)
     pairs = {name: _pairs(nb) for name, nb in neighbors.items()}
-    keys = np.unique(np.concatenate([k for k, _ in pairs.values()]))
+    # Each is sorted, which makes sorting all of them fast
+    keys = np.sort(np.concatenate([k for k, _ in pairs.values()]), kind="stable")
+    keys = keys[np.r_[True, keys[1:] != keys[:-1]][: len(keys)]]
     row, column = keys // n, keys % n
     total = np.zeros(len(keys))
     for (name, (known, distance)), weight in zip(pairs.items(), weights):
-        at = np.searchsorted(known, keys)
-        found = known[np.minimum(at, len(known) - 1)] == keys
+        at = pd.Index(known).get_indexer(keys)
+        found = at >= 0
         d = np.ones(len(keys))
         d[found] = np.minimum(distance[at[found]], 1)
-        if name in features and neighbors[name].metric == "cosine":
+        if name in features:
             d[~found] = _cosine(features[name].X, row[~found], column[~found])
         total += weight * d
     order = np.lexsort((total, row))
-    counts = np.bincount(row, minlength=n)
-    place = np.arange(len(keys)) - np.repeat(np.cumsum(counts) - counts, counts)
-    indices = np.full((n, max(counts.max(initial=0), 1)), -1, dtype=np.int32)
+    place = pd.Series(row).groupby(row).cumcount().to_numpy()
+    indices = np.full((n, place.max(initial=0) + 1), -1, dtype=np.int32)
     distances = np.full(indices.shape, np.inf, dtype=np.float32)
     indices[row, place], distances[row, place] = column[order], total[order]
     return Neighbors(indices, distances, "combined")
@@ -141,19 +162,23 @@ def _pairs(nb):
     return keys, nb.distances[row, place][first]
 
 
-def _unit(X):
-    """Rows scaled to a length of 1."""
-    length = np.sqrt(np.asarray(X.multiply(X).sum(axis=1)).ravel())
-    return (diags(1 / np.where(length > 0, length, 1)) @ X).tocsr().astype(np.float32)
+def _unit(X, length=1.0):
+    """Rows scaled to the same length."""
+    X = X.astype(np.float32)  # a copy
+    now = np.sqrt(np.asarray(X.multiply(X).sum(axis=1)).ravel())
+    scale = length / np.where(now > 0, now, 1)
+    X.data *= np.repeat(scale.astype(np.float32), np.diff(X.indptr))
+    return X
 
 
 def _cosine(X, a, b, size=100_000):
     """Cosine distances between pairs of rows."""
     X = _unit(X)
-    parts = [
-        X[a[i : i + size]].multiply(X[b[i : i + size]]).sum(axis=1) for i in range(0, len(a), size)
-    ]
-    return 1 - np.concatenate([np.asarray(p).ravel() for p in parts]) if parts else np.empty(0)
+    out = np.empty(len(a))
+    for i in range(0, len(a), size):
+        part = slice(i, i + size)
+        out[part] = 1 - np.asarray(X[a[part]].multiply(X[b[part]]).sum(axis=1)).ravel()
+    return out
 
 
 def linked_parts(nb: Neighbors) -> np.ndarray:
@@ -164,15 +189,20 @@ def linked_parts(nb: Neighbors) -> np.ndarray:
     return connected_components(links, directed=False)[1]
 
 
-def all_distances(X, metric: str) -> np.ndarray:
+def all_distances(X, metric: str, size: int = 1000) -> np.ndarray:
     """The full matrix of distances."""
-    if metric == "cosine":
-        X = _unit(X)
-        out = 1 - (X @ X.T).toarray()
-    elif metric == "euclidean":
-        square = np.asarray(X.multiply(X).sum(axis=1), dtype=np.float64)
-        out = np.sqrt(np.maximum(square + square.T - 2 * (X @ X.T).toarray(), 0))
-    else:
-        raise ValueError(f"`metric` must be cosine or euclidean, not {metric!r}.")
+    if metric not in METRICS:
+        raise ValueError(f"`metric` must be {' or '.join(METRICS)}, not {metric!r}.")
+    X = _unit(X) if metric == "cosine" else X.astype(np.float64)
+    square = np.asarray(X.multiply(X).sum(axis=1)).ravel()
+    out = np.empty((X.shape[0], X.shape[0]), dtype=np.float32)
+    # Some rows at a time, as intermediate results take more memory than the result
+    for i in range(0, len(out), size):
+        part = slice(i, i + size)
+        product = (X[part] @ X.T).toarray()
+        if metric == "cosine":
+            out[part] = np.maximum(1 - product, 0)
+        else:
+            out[part] = np.sqrt(np.maximum(square[part, None] + square - 2 * product, 0))
     np.fill_diagonal(out, 0)
-    return np.maximum(out, 0).astype(np.float32)
+    return out

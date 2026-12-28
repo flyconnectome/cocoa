@@ -10,20 +10,23 @@ import knnect
 import numpy as np
 import pandas as pd
 
-from scipy.cluster.hierarchy import fcluster
-
-from .clusters import _numbered, cut_balanced
+from .clusters import cut, cut_balanced
 from .features import Features, as_features
 from .ids import as_ids
 from .neighbors import (
     Neighbors, all_distances, as_neighbors, combine_features, combine_neighbors, find_neighbors,
-    linked_parts,
+    linked_parts, rows_of,
 )
 
 __all__ = ["Project"]
 
-# Above this many neurons, the full matrix of distances is refused. It would have 400 MB.
-MOST_DISTANCES = 10_000
+# What has to go if something is replaced, as it was made from that
+MADE_FROM = {
+    "features": ["neighbors", "embeddings", "dendrograms", "clusters"],
+    "neighbors": ["embeddings", "dendrograms", "clusters"],
+    "dendrograms": ["clusters"],
+    "embeddings": [],
+}
 
 
 @dataclass(repr=False, eq=False)
@@ -36,8 +39,9 @@ class Project:
     ```
 
     Every step stores its result under a name, "connectivity" if you do not choose another, and
-    returns the project. A step that is missing runs with default settings. Results are ordinary
-    tables and arrays with one row per neuron, always in the order of `neurons`.
+    returns the project. A step that is missing runs with default settings. Repeating a step
+    removes what was made from its previous result. Results are ordinary tables and arrays with
+    one row per neuron, always in the order of `neurons`.
 
     The neurons of a project must not change, as the results would no longer fit. Use `subset`
     for some of them. Adding columns to `neurons` is fine.
@@ -59,7 +63,8 @@ class Project:
         dendrograms: Linkages as in SciPy, by name.
         clusters: A number for each neuron, by the name of the column in `table`.
         history: What was done, with all settings.
-        meshes: For each dataset, where bigclust finds the shapes of its neurons.
+        info: Settings for bigclust, as in the file `info` of its projects: `name`, `description`,
+            `neuroglancer` and others.
         verbose: Say what is done without being asked for.
     """
 
@@ -71,7 +76,7 @@ class Project:
     dendrograms: dict[str, np.ndarray] = field(default_factory=dict)
     clusters: dict[str, np.ndarray] = field(default_factory=dict)
     history: list[dict] = field(default_factory=list)
-    meshes: dict[str, str] = field(default_factory=dict)
+    info: dict = field(default_factory=dict)
     verbose: bool = True
 
     def __len__(self):
@@ -99,12 +104,11 @@ class Project:
             per: Find so many in *every* group, or in every value of another column of `neurons`,
                 such as "dataset". Otherwise, neurons of one dataset can have all their neighbours
                 in the same dataset. None for `k` neighbours among all neurons.
-            metric: "cosine", "euclidean", "cityblock", "correlation" or "chebyshev".
+            metric: "cosine" compares proportions, and "euclidean" also the numbers of synapses.
         """
-        if name not in self.features:
-            raise ValueError(f"There are no features called {name!r}, only {_names(self.features)}.")
+        X = _get(self.features, name, "features").X
         groups = None if per is None else self._column(per)
-        self.neighbors[name] = find_neighbors(self.features[name].X, k, groups, metric)
+        self._store("neighbors", name, find_neighbors(X, k, groups, metric))
         return self._did("find_neighbors", name, k=k, per=per, metric=metric)
 
     def embed(self, name: str = "connectivity", *, init: str | None = None, **settings) -> "Project":
@@ -117,7 +121,7 @@ class Project:
         """
         indices, distances, _ = self._neighbors(name)
         start = None if init is None else _get(self.embeddings, init, "embedding")
-        self.embeddings[name] = knnect.umap(indices, distances, init=start, **settings)
+        self._store("embeddings", name, knnect.umap(indices, distances, init=start, **settings))
         return self._did("embed", name, init=init, **settings)
 
     def build_dendrogram(self, name: str = "connectivity", *, method: str | None = None) -> "Project":
@@ -140,10 +144,12 @@ class Project:
                 raise ValueError(f"Ward's method needs features, but {name!r} only has neighbours.")
             Z = knnect.ward(self.features[name].X, indices, metric=metric)
         elif method == "average":
+            if metric == "euclidean":
+                raise ValueError("Average linkage needs distances from 0 to 1, so use cosine distances or Ward's method.")
             Z = knnect.average(indices, distances)
         else:
             raise ValueError(f"`method` must be ward or average, not {method!r}.")
-        self.dendrograms[name] = Z
+        self._store("dendrograms", name, Z)
         return self._did("build_dendrogram", name, method=method)
 
     def cluster(
@@ -162,7 +168,7 @@ class Project:
 
         By default, clusters are as small as possible, as long as they have a balanced mix of
         neurons from all groups. That is the way to find cell types with several datasets.
-        Neurons that are not linked by neighbours are never in the same cluster.
+        Neurons that are not linked by neighbours are never in the same cluster, however it is cut.
 
         Args:
             name: Which dendrogram to cut.
@@ -178,15 +184,14 @@ class Project:
         """
         if column in self.neurons:
             raise ValueError(f"`neurons` has a column {column!r} already. Choose another name.")
-        if n is not None and height is not None:
-            raise ValueError("Say either how many clusters to make or at which height to cut.")
-        settings = {"n": n} if n is not None else {"height": height}
         Z = self._dendrogram(name)
+        parts = linked_parts(self.neighbors[name]) if name in self.neighbors else None
+        limits = {"min_height": min_height, "max_height": max_height}
         if n is not None or height is not None:
-            if min_height is not None or max_height is not None:
+            if limits != {"min_height": None, "max_height": None}:
                 raise ValueError("`min_height` and `max_height` are for balanced clusters only.")
-            how = {"t": n, "criterion": "maxclust"} if n is not None else {"t": height, "criterion": "distance"}
-            self.clusters[column] = _numbered(fcluster(Z, **how), Z)
+            settings = {"n": n, "height": height}
+            clusters = cut(Z, n=n, height=height, parts=parts)
         else:
             groups = self._column(by)
             if groups.nunique() < 2:
@@ -194,13 +199,11 @@ class Project:
                     f"All neurons have the same {by}, so there is nothing to balance. Cut into a "
                     "number of clusters with `n=`, or at a height with `height=`."
                 )
-            settings = {"balance": balance, "by": by, "min_height": min_height, "max_height": max_height}
-            parts = linked_parts(self.neighbors[name]) if name in self.neighbors else None
-            self.clusters[column] = cut_balanced(
-                Z, groups, balance, min_height=min_height, max_height=max_height, parts=parts
-            )
+            settings = {"balance": balance, "by": by, **limits}
+            clusters = cut_balanced(Z, groups, balance, parts=parts, **limits)
             if min_height is None:
-                self._warn_if_stuck(self.clusters[column], Z)
+                self._warn_if_stuck(clusters, Z)
+        self.clusters[column] = clusters
         return self._did("cluster", name, column=column, **settings)
 
     # ------------------------------------------------------------- own results
@@ -220,25 +223,23 @@ class Project:
             name: What to call it. Existing results with this name are replaced.
             features: A table or matrix with one row per neuron.
             neighbors: Or only neighbours, as from NBLAST: two arrays with the row numbers of the
-                neighbours and with their distances, nearest first.
+                neighbours and with their distances, nearest first. Distances should be 0 for
+                identical neurons and 1 for unrelated ones.
             columns: Names of the features.
             ids: The neuron of each row, if the rows of `features` are in another order.
         """
         if (features is None) == (neighbors is None):
             raise ValueError("Give either `features` or `neighbors`.")
-        if features is not None:
-            if ids is not None:
-                features = as_features(features, columns, len(as_ids(ids)))
-                features = Features(features.X[self._rows_of(as_ids(ids))], features.columns)
-            new = as_features(features, columns, len(self))
-        else:
+        if neighbors is not None:
             if ids is not None:
                 raise ValueError("`ids` is for features. Neighbours must be in the order of the project.")
             new = as_neighbors(neighbors, len(self))
-        for results in (self.features, self.neighbors, self.embeddings, self.dendrograms):
-            results.pop(name, None)
-        (self.features if features is not None else self.neighbors)[name] = new
-        return self._did("add", name, what="features" if features is not None else "neighbors")
+        elif ids is None:
+            new = as_features(features, columns, len(self))
+        else:
+            ids = as_ids(ids)
+            new = as_features(features, columns, len(ids)).rows(self._rows_of(ids))
+        return self._put(name, new)._did("add", name, what=type(new).__name__.lower())
 
     def combine(self, names: list[str], *, name: str = "combined", weights: list[float] | None = None) -> "Project":
         """Compare neurons by several things at once, such as connections and shape.
@@ -260,13 +261,13 @@ class Project:
             raise ValueError("`weights` must have one positive number for each name.")
         weights = weights / weights.sum()
         if all(n in self.features for n in names):
-            new = {"features": combine_features({n: self.features[n] for n in names}, weights)}
+            new = combine_features({n: self.features[n] for n in names}, weights)
         else:
             known = {n: self._neighbors(n) for n in names}
-            new = {"neighbors": combine_neighbors(known, self.features, weights)}
-        self.add(name, **new)
-        self.history.pop()
-        return self._did("combine", name, names=names, weights=weights.tolist())
+            if wrong := [n for n, nb in known.items() if nb.metric == "euclidean"]:
+                raise ValueError(f"Distances must go from 0 to 1. Find neighbours of {wrong[0]!r} with cosine distances.")
+            new = combine_neighbors(known, self.features, weights)
+        return self._put(name, new)._did("combine", name, names=names, weights=weights.tolist())
 
     # ----------------------------------------------------------------- looking
 
@@ -274,7 +275,7 @@ class Project:
         """One row per neuron with everything known about it, including its clusters."""
         return self.neurons.assign(**self.clusters)
 
-    def distances(self, name: str = "connectivity", *, metric: str = "cosine", limit: int = MOST_DISTANCES) -> np.ndarray:
+    def distances(self, name: str = "connectivity", *, metric: str = "cosine", limit: int = 10_000) -> np.ndarray:
         """The distances between all neurons, for small projects.
 
         Args:
@@ -292,7 +293,9 @@ class Project:
         return all_distances(_get(self.features, name, "features").X, metric)
 
     def subset(self, which: str | Iterable) -> "Project":
-        """A new project with some of the neurons, without results, as these depend on the others.
+        """A new project with some of the neurons, but without results, as these depend on the others.
+
+        Features and neighbours of your own are kept.
 
         Args:
             which: A query such as "cluster == 5 and dataset == 'malecns'", IDs, or one True or
@@ -309,48 +312,67 @@ class Project:
             keep = np.flatnonzero(np.isin(self.neurons.id, as_ids(which)))
         if not len(keep):
             raise ValueError("None of the neurons match.")
+        own = {name: nb for name, nb in self.neighbors.items() if name not in self.features}
         return Project(
             self.neurons.iloc[keep].reset_index(drop=True),
-            {name: Features(f.X[keep], f.columns) for name, f in self.features.items()},
+            {name: f.rows(keep) for name, f in self.features.items()},
             self.mapping,
+            neighbors={name: rows_of(nb, keep) for name, nb in own.items()},
             history=[*self.history, {"step": "subset", "of": len(self), "neurons": len(keep)}],
-            meshes=self.meshes,
+            info=self.info,
             verbose=self.verbose,
         )
 
     def save(self, path: str | Path, **settings) -> "Project":
-        """Save as a folder that bigclust can open, and `cocoa.open`, too.
-
-        Args:
-            path: The folder, which should not exist yet.
-            **settings: See `cocoa.storage.save`.
-        """
+        """Save as a folder that bigclust and `cocoa.open` can read. See `cocoa.storage.save`."""
         from .storage import save
 
         save(self, path, **settings)
         return self
 
-    def show(self, path: str | Path | None = None, **settings) -> str:
+    def show(self, *, browser: bool = True, **settings) -> str:
         """Open in the browser with bigclust. Returns the address.
 
         Nothing is uploaded: the project is served to your own computer only, for as long as
-        Python runs.
+        Python runs. Use `cocoa.show` for a project that you have saved.
 
         Args:
-            path: Show the project in this folder, if you have saved it before. Otherwise, it is
-                saved to a temporary folder.
-            **settings: See `cocoa.viewer.show`.
+            browser: Whether to open the browser. Otherwise, only the address is returned.
+            **settings: Such as `meshes` and `neuropil`. See `cocoa.storage.save`.
         """
-        from .viewer import show
+        from .viewer import show_project
 
-        return show(self, path, **settings)
+        return show_project(self, browser=browser, **settings)
 
     # ---------------------------------------------------------------- internal
 
     def _did(self, step, name, **settings):
-        settings = {k: v if isinstance(v, (str, int, float, list, dict, type(None))) else repr(v) for k, v in settings.items()}
         self.history.append({"step": step, "name": name, **settings})
         return self
+
+    def _store(self, kind, name, result):
+        """Store a result, and remove what was made from the previous one."""
+        gone = []
+        for later in MADE_FROM[kind]:
+            if later == "clusters":
+                source = {h["column"]: h["name"] for h in self.history if h["step"] == "cluster"}
+                names = [column for column in self.clusters if source.get(column) == name]
+            else:
+                names = [name] if name in getattr(self, later) else []
+            for n in names:
+                del getattr(self, later)[n]
+                gone.append(f"clusters {n!r}" if later == "clusters" else later.removesuffix("s"))
+        if gone:
+            self._say(f"Removed what was made from the previous {kind} of {name!r}: {', '.join(gone)}")
+        getattr(self, kind)[name] = result
+        return self
+
+    def _put(self, name, new):
+        """Store features or neighbours that take the place of all others with this name."""
+        kind = "features" if isinstance(new, Features) else "neighbors"
+        self._store("features", name, None)
+        del self.features[name]
+        return self._store(kind, name, new)
 
     def _warn_if_stuck(self, clusters, Z):
         """A single odd split near the top can keep many types together."""

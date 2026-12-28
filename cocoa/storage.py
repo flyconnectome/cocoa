@@ -5,8 +5,9 @@ bigclust does not know, such as dendrograms, goes into files of its own, which a
 "cocoa" in the file `info`.
 """
 
-import ast
 import json
+import shutil
+import tempfile
 import warnings
 
 from datetime import datetime
@@ -17,11 +18,11 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from scipy.sparse import csc_matrix, hstack
+from scipy.sparse import csc_matrix
 
 from .__version__ import __version__
-from .features import Features
-from .neighbors import Neighbors
+from .features import Features, as_features
+from .neighbors import as_neighbors, as_table
 from .project import Project
 
 __all__ = ["save", "open"]
@@ -37,9 +38,9 @@ def save(
     path: str | Path,
     *,
     name: str | None = None,
-    description: str = "",
+    description: str | None = None,
     meshes: dict[str, str] | None = None,
-    neuropil: str | None = None,
+    neuropil: str | Path | None = None,
     overwrite: bool = False,
 ) -> Path:
     """Save a project as a folder that bigclust and `cocoa.open` can read.
@@ -52,10 +53,11 @@ def save(
         meshes: For each dataset, where bigclust finds the shapes of neurons, in the notation of
             Neuroglancer. By default those of connecto, in the space of each dataset. Use others
             to show datasets in the same space.
-        neuropil: The outline of the brain, in the same notation or as a web address.
-        overwrite: Replace the project in this folder, if there is one.
+        neuropil: The outline of the brain: a file, a web address, or the notation of Neuroglancer.
+        overwrite: Replace the project in this folder, if there is one. Other files stay.
     """
-    path = Path(path).expanduser()
+    path = Path(path).expanduser().absolute()
+    datasets = list(dict.fromkeys(project.neurons.dataset))
     if path.is_file():
         raise FileExistsError(f"{path} is a file, not a folder.")
     if path.exists() and any(path.iterdir()):
@@ -63,6 +65,8 @@ def save(
             raise FileExistsError(f"{path} has other files in it. Choose a new folder.")
         if not overwrite:
             raise FileExistsError(f"There is a project in {path}. Use `overwrite=True` to replace it.")
+    if unknown := set(meshes or {}) - set(datasets):
+        raise ValueError(f"There are meshes for {', '.join(unknown)}, but only neurons of {', '.join(datasets)}.")
     if not project.embeddings:
         source = next(iter([*project.features, *project.neighbors]), None)
         if source is None:
@@ -70,58 +74,119 @@ def save(
         project._say("Making an embedding first, with default settings")
         project.embed(source)
 
-    path.mkdir(parents=True, exist_ok=True)
-    now = datetime.now().isoformat(timespec="seconds")
-    table = project.table()
-    table.to_parquet(path / "meta.parquet", index=False)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Somewhere else first. A mix of old and new files would give neurons the wrong features
+    with tempfile.TemporaryDirectory(prefix=f".{path.name}_", dir=path.parent) as folder:
+        folder = Path(folder)
+        info = _write(project, folder)
+        info["name"] = name or info.get("name") or path.name
+        if description is not None:
+            info["description"] = description
+        viewer = dict(info.get("neuroglancer") or {})
+        if meshes:
+            known = viewer.get("source")
+            viewer["source"] = (known if isinstance(known, dict) else {}) | meshes
+        if neuropil:
+            viewer["neuropil_mesh"] = str(neuropil)
+        if viewer:
+            info["neuroglancer"] = {"color": info["meta"]["color"]} | _bring_files(viewer, folder)
 
-    own = {"version": __version__, "history": project.history, "clusters": list(project.clusters)}
-    files = {kind: {} for kind in ("features", "neighbors", "dendrograms")}
+        path.mkdir(exist_ok=True)
+        old = _own_files(path)
+        # From here on, there is no project until the new one is complete
+        (path / "info").unlink(missing_ok=True)
+        for file in old:
+            (path / file).unlink(missing_ok=True)
+        for file in folder.iterdir():
+            shutil.move(file, path / file.name)
+        (path / "info").write_text(json.dumps(info, indent=2, default=repr))
+    return path
+
+
+def _write(project, folder) -> dict:
+    """Write all tables, and return what goes into the file `info`."""
+
+    def write(table, stem) -> str:
+        table.to_parquet(folder / f"{stem}.parquet", index=False)
+        return f"{stem}.parquet"
+
+    now = datetime.now().isoformat(timespec="seconds")
+    own = {
+        "version": __version__,
+        "history": project.history,
+        "clusters": list(project.clusters),
+        "features": {},
+        "neighbors": {},
+        "dendrograms": {},
+    }
     for i, (key, f) in enumerate(project.features.items()):
-        files["features"][key] = {"type": key, "file": f"features_{i}.parquet"}
-        _write_features(f, project.neurons.id, path / f"features_{i}.parquet")
+        _write_features(f, project.neurons.id, folder / f"features_{i}.parquet")
+        columns = write(f.columns, f"features_{i}_columns")
+        own["features"][key] = {"type": key, "file": f"features_{i}.parquet", "columns": columns}
     for i, (key, nb) in enumerate(project.neighbors.items()):
-        files["neighbors"][key] = {"type": "knn", "file": f"neighbors_{i}.parquet", "metric": nb.metric}
-        _write_neighbors(nb, path / f"neighbors_{i}.parquet")
+        file = write(as_table(nb), f"neighbors_{i}")
+        own["neighbors"][key] = {"type": "knn", "file": file, "metric": nb.metric}
     for i, (key, Z) in enumerate(project.dendrograms.items()):
-        files["dendrograms"][key] = {"file": f"dendrogram_{i}.parquet"}
-        columns = ["a", "b", "height", "size"]
-        pd.DataFrame(Z, columns=columns).to_parquet(path / f"dendrogram_{i}.parquet", index=False)
+        own["dendrograms"][key] = write(pd.DataFrame(Z, columns=["a", "b", "height", "size"]), f"dendrogram_{i}")
     if project.mapping is not None:
-        own["mapping"] = "mapping.parquet"
-        project.mapping.to_parquet(path / "mapping.parquet", index=False)
+        own["mapping"] = write(project.mapping, "mapping")
 
     embeddings = []
     for i, (key, xy) in enumerate(project.embeddings.items()):
-        entry = {"name": key, "file": f"embedding_{i}.parquet"}
-        pd.DataFrame(xy, columns=["x", "y"]).to_parquet(path / entry["file"], index=False)
+        entry = {"name": key, "file": write(pd.DataFrame(xy, columns=["x", "y"]), f"embedding_{i}")}
         if key in project.features:
-            entry["features"] = files["features"][key]
+            entry["features"] = own["features"][key]
         if key in project.neighbors:
-            entry["distances"] = files["neighbors"][key]
+            entry["distances"] = own["neighbors"][key]
         embeddings.append(entry)
 
     datasets = list(dict.fromkeys(project.neurons.dataset))
     colors = {d: COLORS[i % len(COLORS)] for i, d in enumerate(datasets)}
-    meshes = project.meshes | (meshes or {})
-    if unknown := set(meshes) - set(datasets):
-        raise ValueError(f"There are meshes for {', '.join(unknown)}, but only neurons of {', '.join(datasets)}.")
-    viewer = {"source": meshes, "color": colors} if meshes else {}
-    if neuropil:
-        viewer["neuropil_mesh"] = neuropil
-    info = {
-        "name": name or path.name,
-        "description": description,
+    meta = {"color": colors, **project.info.get("meta", {}), "last_updated": now}
+    return {
         "dataset": ", ".join(datasets),
         "date_created": now,
-        "meta": {"file": "meta.parquet", "color": colors, "last_updated": now},
+        **project.info,
+        "meta": meta | {"file": write(project.table(), "meta")},
         "embeddings": embeddings,
-        **({"neuroglancer": viewer} if viewer else {}),
-        "cocoa": own | files,
+        "cocoa": own,
     }
-    # Last, so that a project that could not be saved completely is not taken for one
-    (path / "info").write_text(json.dumps(info, indent=2))
-    return path
+
+
+def _own_files(path) -> list[str]:
+    """The files of the project in a folder, apart from `info`. All others are the user's."""
+    if not (path / "info").is_file():
+        return []
+    info = json.loads((path / "info").read_text())
+    if not isinstance(info, dict):
+        return []
+    info.get("cocoa", {}).pop("history", None)  # which can mention files of the user
+    found, stack = [], [info]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, (dict, list)):
+            stack += x.values() if isinstance(x, dict) else x
+        elif isinstance(x, str) and "/" not in x and x.endswith(".parquet"):
+            found.append(x)
+    return found
+
+
+def _bring_files(viewer, folder) -> dict:
+    """Copy local files that the viewer needs into the project, so that it is complete."""
+
+    def bring(file):
+        source = Path(str(file)).expanduser()
+        if not isinstance(file, str) or "://" in file or not source.is_file():
+            return file
+        shutil.copy(source, folder / source.name)
+        return source.name
+
+    viewer = dict(viewer)
+    if "neuropil_mesh" in viewer:
+        viewer["neuropil_mesh"] = bring(viewer["neuropil_mesh"])
+    if "transforms" in viewer:
+        viewer["transforms"] = [t | {"file": bring(t.get("file"))} for t in viewer["transforms"]]
+    return viewer
 
 
 def open(path: str | Path) -> Project:
@@ -132,61 +197,60 @@ def open(path: str | Path) -> Project:
     Args:
         path: The folder.
     """
-    path = Path(path).expanduser()
+    path = Path(path).expanduser().absolute()
     if not (path / "info").is_file():
         raise FileNotFoundError(f"There is no project in {path}: it has no file called `info`.")
     info = json.loads((path / "info").read_text())
     if not isinstance(info, dict):
         raise ValueError(f"{path} is a collection. Open one of its projects: {', '.join(map(str, info))}.")
-    own = info.get("cocoa", {})
-    entries = info.get("embeddings") or []
+    own = info.pop("cocoa", {})
+    entries = info.pop("embeddings", None) or []
     entries = [entries] if isinstance(entries, dict) else entries
     for i, e in enumerate(entries, start=1):
         e.setdefault("name", f"embedding {i}")
+    # Projects of others have features and neighbours only as part of an embedding
+    everywhere = {kind: info.pop(kind, None) for kind in ("features", "distances")}
+    features, distances = (
+        {e["name"]: spec for e in entries if (spec := e.get(kind, everywhere[kind]))} for kind in everywhere
+    )
+    neighbors = {
+        name: spec for name, spec in distances.items()
+        if isinstance(spec, dict) and str(spec.get("type")).endswith("knn")
+    }
 
-    def read(spec):
+    def find(spec):
         """Copies made by bigclust do not have the files that it does not know."""
-        file = path / (spec if isinstance(spec, str) else spec["file"])
+        file = path / _file(spec)
         if file.is_file():
             return file
         warnings.warn(f"{file.name} is missing, so this part of the project is, too.", stacklevel=3)
 
     neurons = _read_table(path / _file(info["meta"]))
+    if "group" not in neurons:
+        neurons["group"] = neurons["dataset"]
     clusters = {c: neurons.pop(c).to_numpy() for c in own.get("clusters", []) if c in neurons}
     if "bigclust_cluster" in neurons:
         clusters["bigclust_cluster"] = neurons.pop("bigclust_cluster").to_numpy()
-    if "group" not in neurons:
-        neurons["group"] = neurons["dataset"]
 
-    p = Project(neurons, clusters=clusters, history=own.get("history", []))
-    # Projects of others have features and neighbours only as part of an embedding
-    features = own.get("features") or _parts(info, entries, "features")
-    neighbors = own.get("neighbors") or {
-        name: spec for name, spec in _parts(info, entries, "distances").items()
-        if isinstance(spec, dict) and str(spec.get("type")).endswith("knn")
-    }
-    for name, spec in features.items():
-        if file := read(spec):
-            p.features[name] = _read_features(file)
-    for name, spec in neighbors.items():
-        if file := read(spec):
-            nb = _read_table(file)
-            k = nb.shape[1] // 2
-            columns = [[f"nn_{w}_{i}" for i in range(1, k + 1)] for w in ("idx", "dist")]
-            p.neighbors[name] = Neighbors(
-                nb[columns[0]].to_numpy(np.int32), nb[columns[1]].to_numpy(np.float32),
-                spec.get("metric", "unknown"),
-            )
+    p = Project(neurons, clusters=clusters, history=own.get("history", []), info=_absolute(info, path))
+    for name, spec in own.get("features", features).items():
+        if file := find(spec):
+            p.features[name] = _read_features(file, len(p))
+            columns = path / str(spec.get("columns")) if isinstance(spec, dict) else path
+            if columns.is_file():
+                p.features[name] = Features(p.features[name].X, pd.read_parquet(columns))
+    for name, spec in own.get("neighbors", neighbors).items():
+        if file := find(spec):
+            metric = spec.get("metric", "unknown")
+            p.neighbors[name] = as_neighbors(_read_table(file), len(p))._replace(metric=metric)
     for e in entries:
         xy = neurons[e["columns"]] if e.get("columns") else _read_table(path / e["file"])
         p.embeddings[e["name"]] = xy.to_numpy(np.float32)
     for name, spec in own.get("dendrograms", {}).items():
-        if file := read(spec):
+        if file := find(spec):
             p.dendrograms[name] = pd.read_parquet(file).to_numpy()
-    if "mapping" in own and (file := read(own["mapping"])):
+    if "mapping" in own and (file := find(own["mapping"])):
         p.mapping = pd.read_parquet(file)
-    source = info.get("neuroglancer", {}).get("source")
-    p.meshes = source if isinstance(source, dict) else {}
     return p
 
 
@@ -194,9 +258,23 @@ def _file(spec) -> str:
     return spec if isinstance(spec, str) else spec["file"]
 
 
-def _parts(info, entries, kind) -> dict:
-    found = {e["name"]: e.get(kind, info.get(kind)) for e in entries}
-    return {name: spec for name, spec in found.items() if spec}
+def _absolute(info, path) -> dict:
+    """Settings for bigclust that still hold when the project is saved elsewhere."""
+    info = {k: v for k, v in info.items() if k not in ("dataset", "date_created")}
+    meta = info.pop("meta")
+    if isinstance(meta, dict):
+        info["meta"] = {k: v for k, v in meta.items() if k not in ("file", "last_updated")}
+
+    def absolute(file):
+        return str(path / file) if isinstance(file, str) and (path / file).is_file() else file
+
+    if viewer := info.get("neuroglancer"):
+        info["neuroglancer"] = viewer = dict(viewer)
+        if "neuropil_mesh" in viewer:
+            viewer["neuropil_mesh"] = absolute(viewer["neuropil_mesh"])
+        if "transforms" in viewer:
+            viewer["transforms"] = [t | {"file": absolute(t.get("file"))} for t in viewer["transforms"]]
+    return info
 
 
 def _read_table(file) -> pd.DataFrame:
@@ -204,13 +282,6 @@ def _read_table(file) -> pd.DataFrame:
     if kind not in ("parquet", "feather", "csv", "json"):
         raise ValueError(f"Cannot read {file.name}.")
     return getattr(pd, f"read_{kind}")(file).reset_index(drop=True)
-
-
-def _write_neighbors(nb, file):
-    k = nb.indices.shape[1]
-    columns = {f"nn_idx_{i + 1}": nb.indices[:, i] for i in range(k)}
-    columns |= {f"nn_dist_{i + 1}": nb.distances[:, i] for i in range(k)}
-    pd.DataFrame(columns).to_parquet(file, index=False)
 
 
 def _write_features(features, ids, file):
@@ -234,9 +305,7 @@ def _write_features(features, ids, file):
     with pq.ParquetWriter(file, schema, compression="zstd") as writer:
         for start in range(0, X.shape[0], n):
             part = X[start : start + n].tocsc()
-            columns = [
-                np.zeros(part.shape[0], t) for t in types
-            ]
+            columns = [np.zeros(part.shape[0], t) for t in types]
             for i, column in enumerate(columns):
                 a, b = part.indptr[i : i + 2]
                 column[part.indices[a:b]] = part.data[a:b]
@@ -253,34 +322,25 @@ def _smallest_types(X) -> list:
     return [np.uint8 if m < 2**8 else np.uint16 if m < 2**16 else np.uint32 for m in most]
 
 
-def _read_features(file, size=500) -> Features:
+def _read_features(file, n, size=500) -> Features:
     """Read a table with mostly zeros, some columns at a time."""
     if file.suffix != ".parquet":
-        return _from_table(_read_table(file))
+        return as_features(_read_table(file).select_dtypes("number"), None, n)
     source = pq.ParquetFile(file)
     index = (source.schema_arrow.pandas_metadata or {}).get("index_columns", [])
-    names = [n for n in source.schema_arrow.names if n not in (ID, *map(str, index))]
-    blocks = []
+    names = [name for name in source.schema_arrow.names if name not in (ID, *map(str, index))]
+    rows, values, ends = [], [], [0]
     for start in range(0, len(names), size):
-        part = source.read(columns=names[start : start + size])
-        blocks.append(csc_matrix(np.column_stack([c.to_numpy() for c in part.columns]), dtype=np.float32))
-    return Features(hstack(blocks, format="csr"), _names_of_columns(names))
-
-
-def _from_table(table):
-    from .features import as_features
-
-    return as_features(table.select_dtypes("number"), None, len(table))
-
-
-def _names_of_columns(names) -> pd.DataFrame:
-    """Names with several parts are saved as text, such as "('upstream', 'DA1_lPN')"."""
-    try:
-        parts = [ast.literal_eval(n) if n.startswith("(") else (n,) for n in names]
-    except (ValueError, SyntaxError):
-        parts = [(n,) for n in names]
-    if len({len(p) for p in parts}) != 1:
-        parts = [(n,) for n in names]
-    titles = {1: ["label"], 2: ["direction", "label"], 3: ["direction", "label", "kind"]}
-    width = len(parts[0]) if parts else 1
-    return pd.DataFrame(parts, columns=titles.get(width, [f"level_{i}" for i in range(width)]), dtype=object)
+        for column in source.read(columns=names[start : start + size]).columns:
+            column = column.to_numpy()
+            row = np.flatnonzero(column)
+            rows.append(row.astype(np.int32))
+            values.append(column[row].astype(np.float32))
+            ends.append(ends[-1] + len(row))
+    entries = [np.concatenate(x) if x else np.empty(0, t) for x, t in ((values, np.float32), (rows, np.int32))]
+    X = csc_matrix((*entries, ends), (source.metadata.num_rows, len(names))).tocsr()
+    # How pandas would name them. Names can have several levels, such as direction and label
+    columns = source.schema_arrow.empty_table().to_pandas().columns.to_frame(index=False)
+    if columns.shape[1] == 1:
+        columns.columns = ["label"]
+    return as_features(Features(X, columns), None, n)

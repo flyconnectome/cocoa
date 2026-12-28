@@ -7,20 +7,12 @@ import pytest
 import cocoa as cc
 
 from cocoa.mapping import GraphMapper
+from helpers import made_up, neurons
 from reference_data import read
 
-SIDES = {"L": "left", "R": "right", "M": "center"}  # as connecto translates them
 # The one neuron for which the mapping differs from the old one. Its own type is CL090_d. The old
 # code told neurons apart that have the same labels in different columns, and gave it CL090_c.
 DIFFERS = 24587
-
-
-def neurons(name):
-    ann = read(f"{name}_annotations").rename(columns={"bodyId": "id"})
-    if "somaSide" in ann:
-        ann["side"] = ann.somaSide.fillna(ann.rootSide).map(SIDES)
-    ids = np.sort(ann["id"][ann["query"]])
-    return cc.Neurons(name, ids, edges=read(f"{name}_edges"), annotations=ann)
 
 
 @pytest.fixture(scope="module")
@@ -28,18 +20,13 @@ def both():
     return neurons("hemibrain"), neurons("malecns")
 
 
-@pytest.fixture(scope="module")
-def aligned(both):
-    return cc.align(*both, verbose=False)
-
-
 # ----------------------------------------------------------------- the reference
 
 
-def test_mapping_is_as_before(aligned):
+def test_mapping_is_as_before(reference):
     expected = read("expected_mapping")
     expected.loc[expected.id == DIFFERS, "label"] = "CL090_d"
-    pd.testing.assert_frame_equal(aligned.mapping, expected)
+    pd.testing.assert_frame_equal(reference.mapping, expected)
 
 
 def test_strict_mapping_is_as_before(both):
@@ -47,16 +34,16 @@ def test_strict_mapping_is_as_before(both):
     pd.testing.assert_frame_equal(found, read("expected_mapping_strict"))
 
 
-def test_neurons_are_as_before(aligned):
+def test_neurons_are_as_before(reference):
     columns = ["dataset", "id", "label", "cn_frac"]
-    pd.testing.assert_frame_equal(aligned.neurons[columns], read("expected_neurons"))
+    pd.testing.assert_frame_equal(reference.neurons[columns], read("expected_neurons"))
 
 
-def test_features_are_as_before(aligned):
-    X, columns = aligned.features["connectivity"].X.tocoo(), aligned.features["connectivity"].columns
+def test_features_are_as_before(reference):
+    X, columns = reference.features["connectivity"].X.tocoo(), reference.features["connectivity"].columns
     found = pd.concat(
         [
-            aligned.neurons[["dataset", "id"]].iloc[X.row].reset_index(drop=True),
+            reference.neurons[["dataset", "id"]].iloc[X.row].reset_index(drop=True),
             columns.iloc[X.col].reset_index(drop=True),
         ],
         axis=1,
@@ -490,17 +477,6 @@ def test_ids_of_annotations_must_be_exact():
 # ------------------------------------------------------------------------- align
 
 
-def made_up(dataset, ids=(1, 2), shift=0, **kwargs):
-    """Neurons 1 and 2 on either side, with partners of type P (two of them) and Q."""
-    edges = pd.DataFrame({"pre": [1, 1, 2, 5, 1], "post": [3, 4, 5, 1, 2], "weight": [1, 2, 3, 4, 5]})
-    ann = pd.DataFrame({"id": [1, 2, 3, 4, 5, 6], "type": ["A", "B", "P", "P", "Q", None],
-                        "side": ["left", "right", None, None, None, None]})
-    edges[["pre", "post"]] += shift
-    ann["id"] += shift
-    settings = {"labels": "type", "annotations": ann, "edges": edges} | kwargs
-    return cc.Neurons(dataset, [i + shift for i in ids], **settings)
-
-
 def table(project):
     f = project.features["connectivity"]
     index = [f"{g}:{i}" for g, i in zip(project.neurons.group, project.neurons.id)]
@@ -559,13 +535,13 @@ def test_labels_of_all_parts_are_used():
 
 
 def test_large_tables_are_counted_in_slices(monkeypatch):
-    from cocoa import alignment, neurons
+    from cocoa import edges, neurons
     from cocoa.edges import slices
 
     whole = cc.align(made_up("x"), verbose=False)
     assert [len(part) for part in slices(EDGES, 2)] == [2, 2, 1]
-    for module in (alignment, neurons):
-        monkeypatch.setattr(module, "slices", lambda edges: slices(edges, 2))
+    for module in (edges, neurons):
+        monkeypatch.setattr(module, "slices", lambda table: slices(table, 2))
     parts = cc.align(made_up("x"), verbose=False)
     pd.testing.assert_frame_equal(table(whole), table(parts))
     pd.testing.assert_frame_equal(whole.neurons, parts.neurons)

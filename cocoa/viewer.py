@@ -15,28 +15,33 @@ from .project import Project
 from .storage import save
 
 SITE = "https://flyconnectome.github.io/bigclust-web/"
-_SERVERS = []
 
 
-def show(project: Project, path: str | Path | None = None, *, browser: bool = True, **settings) -> str:
-    """Open a project in the browser. Returns the address.
+def show(path: str | Path, *, browser: bool = True) -> str:
+    """Open a saved project in the browser with bigclust. Returns the address.
+
+    Nothing is uploaded: the project is served to your own computer only, for as long as Python
+    runs.
 
     Args:
-        project: What to show.
-        path: A folder with the project, if it was saved before.
+        path: The folder of the project.
         browser: Whether to open the browser. Otherwise, only the address is returned.
-        **settings: For saving to a temporary folder. See `cocoa.storage.save`.
     """
-    if path is None:
-        folder = Path(tempfile.mkdtemp(prefix="cocoa_")) / "project"
-        save(project, folder, **{"name": "cocoa", **settings})
-    else:
-        if settings:
-            raise ValueError("Settings are for saving, so use them with `save` if you give a `path`.")
-        folder = Path(path).expanduser()
-        if not (folder / "info").is_file():
-            raise FileNotFoundError(f"There is no project in {folder}. Save it there first.")
-    server = serve(folder)
+    folder = Path(path).expanduser()
+    if not (folder / "info").is_file():
+        raise FileNotFoundError(f"There is no project in {folder}: it has no file called `info`.")
+    return _open(serve(folder), browser)
+
+
+def show_project(project: Project, *, browser: bool = True, **settings) -> str:
+    """The same for a project that is not saved. See `Project.show`."""
+    folder = tempfile.TemporaryDirectory(prefix="cocoa_")
+    server = serve(save(project, Path(folder.name) / "cocoa", **settings))
+    server.folder = folder  # which is deleted with the server, when Python ends
+    return _open(server, browser)
+
+
+def _open(server, browser) -> str:
     host = f"http://127.0.0.1:{server.server_port}"
     address = f"{host}/#from={host}/project/"
     if browser:
@@ -50,7 +55,6 @@ def serve(folder: Path) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    _SERVERS.append(server)
     return server
 
 

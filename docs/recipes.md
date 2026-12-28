@@ -36,6 +36,7 @@ p = cc.align(a, b, mapper=GraphMapper(synonyms={"Giant Fiber": "DNp01"}, exclude
 ## Calculate
 
 Every step returns the project, so they can be chained. Missing steps are made with default settings.
+Repeating a step removes what was made from its previous result, such as clusters from an older dendrogram.
 
 ```python
 p.find_neighbors(k=10, per="group")         # the most similar neurons, in every group
@@ -69,13 +70,14 @@ use rows, or `dataset` and `id` together.
 ```python
 q = p.subset("cluster == 5")                # a query on the table
 q = p.subset("dataset == 'malecns' and side == 'left'")
-q.embed().cluster()                         # results are made anew
+q.embed().cluster()                         # results are made anew, as they depend on all neurons
 ```
 
 ## Compare by more than connections
 
 ```python
-p.add("nblast", neighbors=(indices, distances))   # rows and distances of the most similar neurons
+p.add("nblast", neighbors=(indices, distances))   # rows of the most similar neurons, and
+                                                  # distances from 0 (identical) to 1 (unrelated)
 p.add("size", features=table)                     # one row per neuron
 p.add("size", features=table, ids=table.index)    # in another order
 
@@ -100,10 +102,11 @@ p.add("2hop", features=cc.two_hop(fish, keep=200))
 ## Save, open, show
 
 ```python
-p.show()                                    # in the browser
-p.save("project", neuropil="https://.../brain.ply")
-p.show("project")                           # what was saved
+p.show()                                    # in the browser, as it is now
+p.save("project", neuropil="brain.ply")     # a file or a web address
+cc.show("project")                          # a saved project
 p = cc.open("project")                      # also with clusters from bigclust
+p.info                                      # settings for bigclust, which are saved, too
 ```
 
 Datasets have different coordinates. To see their neurons in one space, say where to find shapes that were

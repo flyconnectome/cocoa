@@ -1,5 +1,6 @@
 """Projects: neighbours, embeddings, dendrograms, clusters, and saving them."""
 
+import io
 import json
 import urllib.error
 import urllib.request
@@ -15,11 +16,11 @@ from scipy.spatial.distance import cdist, squareform
 import cocoa as cc
 
 from cocoa import viewer
-from cocoa.clusters import EqualBalance, ProportionalBalance, cut_balanced
+from cocoa.clusters import EqualBalance, ProportionalBalance, cut, cut_balanced
 from cocoa.neighbors import linked_parts
 from cocoa.project import Project
+from helpers import made_up
 from reference_data import MAX_DIST, read
-from test_align import made_up, neurons
 
 N = 20  # neurons of each type per group
 
@@ -42,11 +43,6 @@ def project(types=("A", "B", "C"), groups=("x", "y"), n=N, seed=0, **kwargs):
 def same_clusters(a, b):
     pairs = pd.DataFrame({"a": np.asarray(a), "b": np.asarray(b)}).drop_duplicates()
     return pairs.a.is_unique and pairs.b.is_unique
-
-
-@pytest.fixture(scope="module")
-def reference():
-    return cc.align(neurons("hemibrain"), neurons("malecns"), verbose=False)
 
 
 # ------------------------------------------------------------------------- steps
@@ -83,6 +79,19 @@ def test_neighbours_in_every_group():
     assert p.find_neighbors(k=3, per=None).neighbors["connectivity"].indices.shape == (120, 3)
 
 
+def test_repeating_a_step_removes_what_was_made_from_it(capsys):
+    """Clusters came from an old dendrogram, together with new neighbours."""
+    p = project().embed().cluster().cluster(n=3, column="three")
+    p.add("nblast", neighbors=shape(p)).cluster("nblast", height=0.5, column="shape")
+    p.verbose = True
+    p.build_dendrogram()
+    assert list(p.clusters) == ["shape"] and p.embeddings
+    p.cluster().find_neighbors(k=3)
+    assert "embedding, dendrogram, clusters 'cluster'" in capsys.readouterr().out
+    assert not p.embeddings and list(p.clusters) == ["shape"]
+    assert list(p.dendrograms) == ["nblast"]
+
+
 def test_unrelated_neurons_are_not_neighbours():
     p = project()
     p.add("two", features=[[1, 0]] * 60 + [[0, 1]] * 60)
@@ -91,6 +100,19 @@ def test_unrelated_neurons_are_not_neighbours():
     # All neurons of group y have the other feature, so there are no neighbours in the other group
     assert (indices[:60] < 60).all() and (indices[60:][indices[60:] >= 0] >= 60).all()
     assert np.isinf(p.neighbors["two"].distances[indices < 0]).all()
+
+
+def test_only_metrics_that_all_steps_can_use():
+    p = project()
+    with pytest.raises(ValueError, match="must be cosine or euclidean"):
+        p.find_neighbors(metric="cityblock")
+    p.find_neighbors(metric="euclidean").build_dendrogram()
+    # All heights were 1, as larger distances count as unrelated
+    with pytest.raises(ValueError, match="distances from 0 to 1"):
+        p.build_dendrogram(method="average")
+    p.add("nblast", neighbors=shape(p))
+    with pytest.raises(ValueError, match="Find neighbours of 'connectivity' with cosine"):
+        p.combine(["connectivity", "nblast"])
 
 
 def test_embeddings_that_can_be_compared():
@@ -177,6 +199,18 @@ def test_neurons_without_links_are_never_together():
     assert len(np.unique(linked_parts(q.neighbors["connectivity"]))) >= 4
 
 
+def test_neurons_without_links_are_apart_however_they_are_cut():
+    """This was only so for balanced clusters."""
+    Z = np.array([[0, 1, 0.1, 2], [2, 3, 0.2, 2], [4, 5, 0.9, 4]])
+    parts = np.array([7, 7, 5, 5])
+    assert cut(Z, height=1).tolist() == [1, 1, 1, 1]
+    assert cut(Z, height=1, parts=parts).tolist() == [1, 1, 2, 2]
+    assert cut(Z, n=2, parts=parts).tolist() == [1, 1, 2, 2]
+    assert cut(Z, n=3, parts=parts).tolist() == [1, 1, 2, 3]
+    with pytest.raises(ValueError, match="2 groups of neurons without any neighbours in common"):
+        cut(Z, n=1, parts=parts)
+
+
 def test_one_cluster_with_most_neurons_is_reported():
     p = project().find_neighbors(k=60)
     with pytest.warns(UserWarning, match="One cluster has 120 of the 120 neurons.*max_height"):
@@ -259,6 +293,13 @@ def test_features_of_your_own():
             p.add("wrong", features=features, ids=ids)
 
 
+def test_combining_with_neurons_that_have_no_neighbours():
+    p = project()
+    none = np.full((120, 2), -1), np.zeros((120, 2))
+    p.add("none", neighbors=none).add("nblast", neighbors=shape(p)).combine(["none", "nblast"])
+    assert (p.neighbors["combined"].indices >= 0).sum() == (p.neighbors["nblast"].indices >= 0).sum()
+
+
 def test_replacing_features_removes_what_was_made_from_them():
     p = project().embed().build_dendrogram()
     p.add("connectivity", features=np.ones((120, 1)))
@@ -299,6 +340,10 @@ def test_two_hops():
     X = pd.DataFrame(f.X.toarray(), index=[1, 2, 3, 4], columns=f.columns.direction + " " + f.columns.label)
     assert X.loc[1].to_dict() == {"downstream 4": 31, "upstream 1": 0}
     assert X.loc[4].to_dict() == {"downstream 4": 0, "upstream 1": 31}
+    # Neuron 9 has no connections, and must not count as a stop
+    with pytest.warns(UserWarning, match="no connections"):
+        more = cc.two_hop(cc.Neurons("x", [1, 2, 3, 4, 9], edges=edges))
+    assert more.X.toarray().tolist() == [*f.X.toarray().tolist(), [0, 0]]
 
 
 def test_subset():
@@ -314,12 +359,27 @@ def test_subset():
         p.subset([5])
 
 
+def test_a_subset_keeps_neighbours_of_your_own():
+    """They cannot be made again."""
+    p = project().find_neighbors()
+    p.add("nblast", neighbors=shape(p, k=10))
+    keep = np.arange(0, 120, 2)
+    q = p.subset(p.neurons.id.to_numpy()[keep])
+    assert list(q.neighbors) == ["nblast"]
+    old, new = p.neighbors["nblast"], q.neighbors["nblast"]
+    for row in range(60):
+        want = {int(i): d for i, d in zip(old.indices[keep[row]], old.distances[keep[row]]) if i % 2 == 0}
+        found = {int(keep[i]): d for i, d in zip(new.indices[row], new.distances[row]) if i >= 0}
+        assert found == want
+    assert (np.diff(new.indices >= 0, axis=1).astype(int) >= 0).all() and q.embed("nblast")
+
+
 # ------------------------------------------------------------- saving and showing
 
 
 @pytest.fixture
 def full():
-    p = project(meshes={"x": "precomputed://gs://x"})
+    p = project(info={"neuroglancer": {"source": {"x": "precomputed://gs://x"}}})
     p.add("nblast", neighbors=shape(p)).embed("nblast").embed().cluster()
     p.mapping = pd.DataFrame({"dataset": ["x"], "id": [7], "label": ["T1"]})
     return p
@@ -328,7 +388,7 @@ def full():
 def same_project(p, q):
     pd.testing.assert_frame_equal(p.table(), q.table())
     pd.testing.assert_frame_equal(p.mapping, q.mapping)
-    assert p.meshes == q.meshes and p.history == q.history
+    assert p.history == q.history
     for kind in ("features", "neighbors", "embeddings", "dendrograms", "clusters"):
         assert getattr(p, kind).keys() == getattr(q, kind).keys(), kind
     for name, f in p.features.items():
@@ -362,6 +422,33 @@ def test_features_are_saved_in_parts(values, tmp_path, monkeypatch):
     assert table.index.tolist() == p.neurons.id.tolist() and table.columns.nlevels == 2
 
 
+def test_columns_of_features_come_back_as_they_were(tmp_path):
+    """They were called direction and label, whatever they had been."""
+    p = project()
+    columns = pd.DataFrame({"roi": ["A", None], "layer": [1, 2], "text": ["(1, 2)", "(3, 4)"]})
+    p.add("own", features=np.ones((120, 2)), columns=columns).embed()
+    p.save(tmp_path / "p")
+    pd.testing.assert_frame_equal(cc.open(tmp_path / "p").features["own"].columns, columns)
+    # A copy made by bigclust still has their names
+    (tmp_path / "p" / "features_1_columns.parquet").unlink()
+    assert cc.open(tmp_path / "p").features["own"].columns.columns.tolist() == ["roi", "layer", "text"]
+
+
+def test_settings_of_bigclust_are_kept(full, tmp_path):
+    """Opening and saving a project lost all of them but the source of meshes."""
+    (tmp_path / "brain.ply").write_text("brain")
+    full.info |= {"description": "Mine", "meta": {"sources": {"x": {"backend": "Clio"}}, "color": "red"}}
+    full.save(tmp_path / "p", neuropil=tmp_path / "brain.ply", name="First")
+    cc.open(tmp_path / "p").save(tmp_path / "q")
+    first, second = (json.loads((tmp_path / f / "info").read_text()) for f in "pq")
+    for info in (first, second):
+        assert info["name"] == "First" and info["description"] == "Mine"
+        assert info["meta"]["sources"]["x"]["backend"] == "Clio" and info["meta"]["color"] == "red"
+        assert info["neuroglancer"]["neuropil_mesh"] == "brain.ply"
+        assert info["neuroglancer"]["source"] == {"x": "precomputed://gs://x"}
+    assert (tmp_path / "q" / "brain.ply").read_text() == "brain"
+
+
 def test_the_format_of_bigclust(full, tmp_path):
     full.save(tmp_path / "p", name="Mine", neuropil="https://x/brain.ply", meshes={"y": "precomputed://y"})
     info = json.loads((tmp_path / "p" / "info").read_text())
@@ -377,11 +464,35 @@ def test_projects_are_not_overwritten_by_accident(full, tmp_path):
     full.save(tmp_path / "p")
     with pytest.raises(FileExistsError, match="overwrite=True"):
         full.save(tmp_path / "p")
+    (tmp_path / "p" / "thesis.txt").touch()
+    full.clusters.clear()
+    full.dendrograms.clear()
     full.save(tmp_path / "p", overwrite=True)
+    # Files that are not needed any more are gone, but not those of the user
+    assert (tmp_path / "p" / "thesis.txt").exists() and not (tmp_path / "p" / "dendrogram_0.parquet").exists()
+    assert len(list(tmp_path.iterdir())) == 1  # nothing is left behind
     (tmp_path / "notes").mkdir()
     (tmp_path / "notes" / "thesis.txt").touch()
     with pytest.raises(FileExistsError, match="has other files"):
         full.save(tmp_path / "notes", overwrite=True)
+
+
+def test_an_interrupted_save_leaves_the_old_project(full, tmp_path, monkeypatch):
+    """It left some files of the new one, which then belonged to other neurons."""
+    full.save(tmp_path / "p")
+    monkeypatch.setattr("cocoa.storage._write_features", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        full.subset(np.arange(120) < 30).embed().save(tmp_path / "p", overwrite=True)
+    same_project(full, cc.open(tmp_path / "p"))
+
+
+def test_part_of_a_project_can_be_saved(full, tmp_path):
+    """There are meshes for a dataset without neurons."""
+    full.subset("dataset == 'y'").embed().save(tmp_path / "y")
+    assert len(cc.open(tmp_path / "y")) == 60
+    with pytest.raises(ValueError, match="meshes for z, but only neurons of x, y"):
+        full.save(tmp_path / "z", meshes={"z": "precomputed://z"})
+    assert not (tmp_path / "z").exists()
 
 
 def test_projects_changed_by_bigclust(full, tmp_path):
@@ -419,7 +530,7 @@ def address(full, tmp_path, monkeypatch):
     monkeypatch.setattr(viewer, "SITE", site.as_uri() + "/")
     full.save(tmp_path / "p")
     (tmp_path / "secret").write_text("secret")
-    url = full.show(tmp_path / "p", browser=False)
+    url = cc.show(tmp_path / "p", browser=False)
     assert "/#from=http://127.0.0.1:" in url and url.endswith("/project/")
     return url.split("/#")[0]
 
@@ -445,6 +556,16 @@ def test_showing(address, tmp_path):
     assert get(f"{address}/project/nothing")[0] == 404
 
 
+def test_showing_what_is_not_saved(full, address):
+    """Always the project as it is, and not an older copy."""
+    full.cluster(n=3, column="new")
+    url = full.show(browser=False).split("/#")[0]
+    status, meta = get(f"{url}/project/meta.parquet")
+    assert status == 200 and "new" in pd.read_parquet(io.BytesIO(meta))
+    with pytest.raises(FileNotFoundError, match="no project in"):
+        cc.show("nowhere", browser=False)
+
+
 def test_only_the_project_is_served(address):
     for path in ("project/../secret", "project/%2e%2e/secret", "project//etc/hosts", "../secret"):
         assert get(f"{address}/{path}")[0] == 404
@@ -467,7 +588,7 @@ def test_annotations_come_along():
 
 
 def test_the_whole_way(reference, tmp_path):
-    p = reference
+    p = reference.subset(np.ones(len(reference), bool))
     p.find_neighbors().embed().build_dendrogram().cluster()
     # Clusters hold neurons of one type, or of types that are hard to tell apart
     table = p.table()

@@ -34,6 +34,25 @@ class Features:
         filled = self.X.nnz / max(rows * columns, 1)
         return f"<Features: {rows:,} neurons x {columns:,} columns, {filled:.1%} filled>"
 
+    def rows(self, which) -> "Features":
+        """The features of some neurons, by their row."""
+        return Features(self.X[which], self.columns)
+
+
+def by_direction(X, names) -> Features:
+    """Features from a table with a column for each partner downstream, and then upstream.
+
+    Leaves out empty columns.
+    """
+    used = np.flatnonzero(X.getnnz(axis=0))
+    columns = pd.DataFrame(
+        {
+            "direction": np.repeat(["downstream", "upstream"], len(names))[used],
+            "label": np.tile(np.asarray(names, dtype=object), 2)[used],
+        }
+    )
+    return Features(X[:, used], columns)
+
 
 def as_features(given, columns, n: int) -> Features:
     """Features from anything that looks like a table with one row per neuron."""

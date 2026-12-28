@@ -24,6 +24,8 @@
 
 ::: cocoa.clusters.cut_balanced
 
+::: cocoa.clusters.cut
+
 ::: cocoa.clusters.ProportionalBalance
 
 ::: cocoa.clusters.EqualBalance
@@ -34,7 +36,7 @@
 
 ::: cocoa.open
 
-::: cocoa.viewer.show
+::: cocoa.show
 
 ## Labels
 

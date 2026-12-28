@@ -80,7 +80,8 @@ p.save("fc1")    # a folder, for later or for others
 
 [bigclust](https://flyconnectome.github.io/bigclust-web/) shows the map together with the shapes
 of the neurons. `show` serves the project to your own computer only, and nothing is uploaded.
-`cc.open("fc1")` opens a saved project again, with clusters that you made in bigclust.
+`cc.open("fc1")` opens a saved project again, with clusters that you made in bigclust, and
+`cc.show("fc1")` shows it.
 
 ## More neurons
 

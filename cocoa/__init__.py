@@ -20,5 +20,6 @@ from .neighbors import Neighbors, two_hop
 from .neurons import Neurons
 from .project import Project
 from .storage import open
+from .viewer import show
 
 

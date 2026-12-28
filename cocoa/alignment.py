@@ -5,10 +5,10 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from scipy.sparse import csr_matrix, vstack
+from scipy.sparse import vstack
 
-from .edges import slices
-from .features import Features
+from .edges import count_partners
+from .features import by_direction
 from .labels import as_labels
 from .mapping import GraphMapper
 from .neurons import Neurons
@@ -68,29 +68,23 @@ def align(
     for n, rows in zip(neurons, tables):
         own = (mapping.dataset == n.dataset).to_numpy()
         labelled = pd.Index(mapping.id[own])
-        block, total = _count(n.edges, pd.Index(rows.id), labelled, codes[own], len(names))
+        block, total = count_partners(n.edges, pd.Index(rows.id), labelled, codes[own], len(names))
         blocks.append(block)
         totals.append(total)
     X = vstack(blocks, format="csr")
 
-    used = np.flatnonzero(X.getnnz(axis=0))
-    columns = pd.DataFrame(
-        {
-            "direction": np.repeat(["downstream", "upstream"], len(names))[used],
-            "label": np.tile(names, 2)[used],
-        }
-    )
     with np.errstate(invalid="ignore"):
         table["cn_frac"] = np.asarray(X.sum(axis=1)).ravel() / np.concatenate(totals)
     shared = mapping.rename(columns={"label": "shared_label"})
     table = table.merge(shared, on=["dataset", "id"], how="left")
     first = ["dataset", "id", "group", "label", "shared_label", "cn_frac"]
     table = table[first + [c for c in table if c not in first]]
+    meshes = {n.dataset: n.meshes for n in neurons if n.meshes}
     p = Project(
         table,
-        {"connectivity": Features(X[:, used], columns)},
+        {"connectivity": by_direction(X, names)},
         mapping,
-        meshes={n.dataset: n.meshes for n in neurons if n.meshes},
+        info={"neuroglancer": {"source": meshes}} if meshes else {},
         verbose=verbose,
     )
     how = "a mapping of your own" if mapped else vars(mapper or GraphMapper())
@@ -105,23 +99,21 @@ def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
     table["label"] = None
     if neurons.has_labels or not mapped:
         labels = neurons.labels[neurons.labels.id.isin(neurons.ids)]
-        table["label"] = table.id.map(labels.drop_duplicates("id").set_index("id").label)
+        table["label"] = _of(table.id, labels).label
         # What others call it, which helps to judge the results
         for vocabulary, own in labels.groupby("vocabulary"):
             if vocabulary != neurons.dataset:
-                own = own.drop_duplicates("id").set_index("id").label
-                table[f"label_{vocabulary}"] = table.id.map(own)
+                table[f"label_{vocabulary}"] = _of(table.id, own).label
     if neurons.has_annotations:
-        known = neurons.annotations.drop_duplicates("id").set_index("id")
+        known = _of(table.id, neurons.annotations)
         for column in known.columns.intersection(KNOWN):
-            table[column] = table.id.map(known[column]).astype(object)
+            table[column] = known[column].astype(object)
     if split_by is None:
         return table
 
     if split_by not in neurons.annotations:
         raise ValueError(f"The annotations of {neurons.dataset} have no column {split_by!r}.")
-    values = neurons.annotations.drop_duplicates("id").set_index("id")[split_by]
-    values = table.id.map(values)
+    values = known[split_by]
     missing = values.isna()
     if missing.any():
         warnings.warn(
@@ -133,25 +125,10 @@ def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
     return table[~missing]
 
 
-def _count(edges, ids, labelled, codes, n_labels):
-    """Synapses of each neuron per label of its partners, and its total number of synapses.
-
-    `codes` has the label of each neuron in `labelled`, as a number.
-    """
-    X = csr_matrix((len(ids), 2 * n_labels), dtype=np.float32)
-    total = np.zeros(len(ids))
-    for part in slices(edges):
-        for own, partner, first in (("pre", "post", 0), ("post", "pre", n_labels)):
-            row = ids.get_indexer(part[own])
-            mine = row >= 0
-            row, weight = row[mine], part["weight"].to_numpy()[mine]
-            total += np.bincount(row, weights=weight, minlength=len(ids))
-            label = labelled.get_indexer(part[partner].to_numpy()[mine])
-            known = label >= 0
-            # Whole numbers up to 16 million are exact, and it is what the calculations use
-            entries = weight[known].astype(np.float32), (row[known], first + codes[label[known]])
-            X += csr_matrix(entries, X.shape)
-    return X, total
+def _of(ids, table):
+    """The rows of a table for these neurons, the first if there are several."""
+    rows = table.drop_duplicates("id").set_index("id").reindex(ids)
+    return rows.set_index(ids.index)
 
 
 def _report(p):
