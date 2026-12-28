@@ -187,14 +187,27 @@ Each phase ends with something that works. Phases 1 and 2 are independent of eac
 
 ### 1. knnect
 
-- [ ] New repository, next to bigclust-web in `flyconnectome`. Move `crates/compute` out of bigclust-web with its tests and history.
-- [ ] Two interfaces: WebAssembly as now, and Python. Follow the setup of `fastcore-rs`.
-- [ ] bigclust-web uses the library at a fixed version. Its results must not change.
-- [ ] Neighbours per group (dataset).
-- [ ] Dendrograms: Ward and average.
-- [ ] CI that builds Python packages for macOS, Linux and Windows, and publishes to PyPI.
-- [ ] 2-hop connectivity that keeps the strongest links per neuron while it computes. The
+- [x] New repository, next to bigclust-web in `flyconnectome`. Move `crates/compute` out of bigclust-web with its tests and history.
+- [x] Two interfaces: WebAssembly as now, and Python. Follow the setup of `fastcore-rs`.
+- [x] bigclust-web uses the library at a fixed version. Its results must not change.
+- [x] Neighbours per group (dataset).
+- [x] Dendrograms: Ward and average.
+- [x] CI that builds Python packages for macOS, Linux and Windows, and publishes to PyPI.
+- [x] 2-hop connectivity that keeps the strongest links per neuron while it computes. The
   fish2 notebook holds 597 million values to keep 45 million.
+
+Finished on 2026-12-28: [knnect 0.1.0](https://pypi.org/project/knnect/) is on PyPI, and
+bigclust-web uses it with identical results. For 116,000 neurons, neighbours take 6 s and a
+dendrogram 5 s. 2-hop connectivity for fish2 takes 1 s.
+
+What this means for the later phases:
+
+- Ward is the default for dendrograms. Average linkage has to be cut at a height: when cut into
+  a number of clusters, it splits off outliers and leaves nearly all neurons in one cluster.
+- Look for neighbours in every dataset, not in all neurons together. For maleCNS and FlyWire,
+  15 neighbours per hemisphere gave better clusters than 15 in total (agreement with cell
+  types, as adjusted Rand index: 0.66 against 0.56). Part of this may come from having more
+  neighbours overall.
 
 Done when: exact neighbours for 116,000 neurons take under 20 s (13 s measured with the
 present code), and the dendrogram for the same data under 60 s.

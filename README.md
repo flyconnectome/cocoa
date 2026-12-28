@@ -23,8 +23,11 @@ Feel free to open an Issue or a PR if you want a specific dataset added.
 ## Install
 
 ```bash
-pip3 install git+https://github.com/flyconnectome/cocoa.git -U
+pip3 install git+https://github.com/flyconnectome/cocoa.git@v0.3.1 -U
 ```
+
+This is the latest release. `main` is being reworked into version 1.0, which will change how
+`cocoa` is used: see [the plan](docs/PLAN.md).
 
 ### Other requirements
 
