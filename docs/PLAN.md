@@ -176,9 +176,11 @@ Each phase ends with something that works. Phases 1 and 2 are independent of eac
 
 - [x] Commit open fixes, merge them into `main`, and release them as
   [v0.3.0](https://github.com/flyconnectome/cocoa/releases/tag/v0.3.0) (also tagged `pre-rework`).
-- [ ] Record results of today's cocoa on small fixed data, as a reference: mappings, feature
-  matrix, clusters. Use hemibrain + maleCNS, whose data are public.
-- [ ] Set up tests and CI (see below). There are none today.
+- [x] Record results of today's cocoa on small fixed data, as a reference: mappings, feature
+  matrix, clusters. 1,120 neurons of 24 hemibrain types and their maleCNS counterparts, chosen
+  to cover the different ways in which labels match. See `tools/make_reference.py`.
+- [x] Make the mapping reproducible. Labels of about 20 neurons changed between sessions.
+- [x] Set up tests and CI. Python 3.11 or newer from here on.
 
 ### 1. knnect
 
