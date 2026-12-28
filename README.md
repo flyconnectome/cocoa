@@ -1,4 +1,4 @@
-![cocoa](docs/_static/cocoa.svg)
+![cocoa](https://raw.githubusercontent.com/flyconnectome/cocoa/main/docs/_static/cocoa.svg)
 
 # cocoa
 
@@ -28,11 +28,11 @@ you say where its labels are.
 ## Install
 
 ```bash
-pip install git+https://github.com/flyconnectome/cocoa.git
+pip install cocoa-connectomics
 ```
 
-This is version 1.0, which is not released yet. The latest release is
-[0.3.1](https://github.com/flyconnectome/cocoa/releases/tag/v0.3.1), which is
+You still import it as `cocoa`, a name that is reserved on PyPI. This is a release candidate of
+version 1.0. Version [0.3.1](https://github.com/flyconnectome/cocoa/releases/tag/v0.3.1) is
 [used differently](https://flyconnectome.github.io/cocoa/migration/).
 
 Data is fetched by [connecto](https://schlegelp.github.io/connecto/), which explains
@@ -47,12 +47,12 @@ dataset.
 - [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)
 
-Notebooks with results are in [examples/](examples/):
+Notebooks with results are in [examples/](https://github.com/flyconnectome/cocoa/tree/main/examples):
 
-- [`0_flywire_hemibrain_FC1-3`](examples/0_flywire_hemibrain_FC1-3.ipynb): a small group of neurons
-- [`1_malecns_flywire_mapping`](examples/1_malecns_flywire_mapping.ipynb): which types of two datasets match
-- [`2_malecns_flywire_optic_lobes`](examples/2_malecns_flywire_optic_lobes.ipynb): 167,000 neurons
-- [`3_banc_malecns`](examples/3_banc_malecns.ipynb): a dataset that is still being annotated
+- [`0_flywire_hemibrain_FC1-3`](https://github.com/flyconnectome/cocoa/blob/main/examples/0_flywire_hemibrain_FC1-3.ipynb): a small group of neurons
+- [`1_malecns_flywire_mapping`](https://github.com/flyconnectome/cocoa/blob/main/examples/1_malecns_flywire_mapping.ipynb): which types of two datasets match
+- [`2_malecns_flywire_optic_lobes`](https://github.com/flyconnectome/cocoa/blob/main/examples/2_malecns_flywire_optic_lobes.ipynb): 167,000 neurons
+- [`3_banc_malecns`](https://github.com/flyconnectome/cocoa/blob/main/examples/3_banc_malecns.ipynb): a dataset that is still being annotated
 
 ## Development
 

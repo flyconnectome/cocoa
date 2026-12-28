@@ -233,7 +233,7 @@ take 9 s and 4.4 GB of memory, most of it for loading the connections.
 - [x] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
 - [x] `save`, `cc.open`, `show`. Both bigclust and its website ignore entries of `info` that they
   do not know, so dendrograms and history are in the same folder.
-- [ ] First pre-release on PyPI (`1.0.0a1`). Prepared and registered on PyPI.
+- [x] First pre-release on PyPI, after phase 5 (`1.0.0rc1`).
 
 Done when: the optic lobe example (167,000 neurons) runs from edge files to `show()`
 without exceeding 8 GB of memory.
