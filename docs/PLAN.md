@@ -176,9 +176,14 @@ Each phase ends with something that works. Phases 1 and 2 are independent of eac
 
 - [x] Commit open fixes, merge them into `main`, and release them as
   [v0.3.0](https://github.com/flyconnectome/cocoa/releases/tag/v0.3.0) (also tagged `pre-rework`).
-- [ ] Record results of today's cocoa on small fixed data, as a reference: mappings, feature
-  matrix, clusters. Use hemibrain + maleCNS, whose data are public.
-- [ ] Set up tests and CI (see below). There are none today.
+- [x] Record results of today's cocoa on small fixed data, as a reference: mappings, feature
+  matrix, clusters. 1,120 neurons of 24 hemibrain types and their maleCNS counterparts, chosen
+  to cover the different ways in which labels match. See `tools/make_reference.py`.
+- [x] Make the mapping reproducible. Labels of about 20 neurons changed between sessions.
+  Ties are now decided by the neurons involved, not by dataset names or unrelated neurons.
+  They remain arbitrary: 28 of 414 groups between hemibrain and maleCNS could equally well
+  be split differently.
+- [x] Set up tests and CI. Python 3.11 or newer from here on.
 
 ### 1. knnect
 
@@ -267,8 +272,8 @@ and `requirements.txt`, `uv`, `ruff`, `pytest`, Zensical, and two GitHub workflo
 - A version tag publishes, after tests pass and if the tag matches the version. PyPI's
   trusted publishing is used, so no password is stored. An owner has to register the
   project and workflow on PyPI once.
-- PyPI refuses packages that depend on GitHub addresses. `tanglegram` and `clio-py` are
-  required that way today, but both are on PyPI now.
+- PyPI refuses packages that depend on GitHub addresses, so everything has to come from PyPI.
+  Check that the version there has what cocoa uses, and not only that the package exists.
 - Order: `knnect` and connecto have to be published before a cocoa that needs them.
 - The import name stays `cocoa` (see Risks).
 
