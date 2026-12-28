@@ -89,10 +89,14 @@ def save(
         if neuropil:
             viewer["neuropil_mesh"] = str(neuropil)
         if viewer:
-            info["neuroglancer"] = {"color": info["meta"]["color"]} | _bring_files(viewer, folder)
+            info["neuroglancer"] = {"color": info["meta"]["color"]} | _with_files(
+                viewer, lambda file: _bring(file, folder)
+            )
 
         path.mkdir(exist_ok=True)
         old = _own_files(path)
+        # A file of the user stays theirs, even if it is part of the project
+        info["cocoa"]["files"] = sorted(f.name for f in folder.iterdir() if f.name in old or not (path / f.name).exists())
         # From here on, there is no project until the new one is complete
         (path / "info").unlink(missing_ok=True)
         for file in old:
@@ -153,40 +157,41 @@ def _write(project, folder) -> dict:
     }
 
 
-def _own_files(path) -> list[str]:
+def _own_files(path) -> set[str]:
     """The files of the project in a folder, apart from `info`. All others are the user's."""
     if not (path / "info").is_file():
-        return []
+        return set()
     info = json.loads((path / "info").read_text())
     if not isinstance(info, dict):
-        return []
-    info.get("cocoa", {}).pop("history", None)  # which can mention files of the user
-    found, stack = [], [info]
-    while stack:
-        x = stack.pop()
-        if isinstance(x, (dict, list)):
-            stack += x.values() if isinstance(x, dict) else x
-        elif isinstance(x, str) and "/" not in x and x.endswith(".parquet"):
-            found.append(x)
-    return found
+        return set()
+    # Those written by cocoa, and those that bigclust knows, as it can have changed the project
+    files = list(info.get("cocoa", {}).get("files", []))
+    entries = info.get("embeddings") or []
+    for x in [info, *([entries] if isinstance(entries, dict) else entries)]:
+        specs = [x, *(x.get(kind) for kind in ("meta", "features", "distances"))]
+        files += [spec.get("file") if isinstance(spec, dict) else spec for spec in specs]
+    return {file for file in files if isinstance(file, str) and file == Path(file).name}
 
 
-def _bring_files(viewer, folder) -> dict:
-    """Copy local files that the viewer needs into the project, so that it is complete."""
-
-    def bring(file):
-        source = Path(str(file)).expanduser()
-        if not isinstance(file, str) or "://" in file or not source.is_file():
-            return file
-        shutil.copy(source, folder / source.name)
-        return source.name
-
+def _with_files(viewer, change) -> dict:
+    """Settings for the viewer, with every file in them replaced by `change(file)`."""
     viewer = dict(viewer)
     if "neuropil_mesh" in viewer:
-        viewer["neuropil_mesh"] = bring(viewer["neuropil_mesh"])
+        viewer["neuropil_mesh"] = change(viewer["neuropil_mesh"])
     if "transforms" in viewer:
-        viewer["transforms"] = [t | {"file": bring(t.get("file"))} for t in viewer["transforms"]]
+        viewer["transforms"] = [t | {"file": change(t.get("file"))} for t in viewer["transforms"]]
     return viewer
+
+
+def _bring(file, folder):
+    """Copy a local file into the project, so that it is complete."""
+    if not isinstance(file, str) or "://" in file:
+        return file
+    source = Path(file).expanduser()
+    if not source.is_file():
+        return file
+    shutil.copy(source, folder / source.name)
+    return source.name
 
 
 def open(path: str | Path) -> Project:
@@ -269,11 +274,7 @@ def _absolute(info, path) -> dict:
         return str(path / file) if isinstance(file, str) and (path / file).is_file() else file
 
     if viewer := info.get("neuroglancer"):
-        info["neuroglancer"] = viewer = dict(viewer)
-        if "neuropil_mesh" in viewer:
-            viewer["neuropil_mesh"] = absolute(viewer["neuropil_mesh"])
-        if "transforms" in viewer:
-            viewer["transforms"] = [t | {"file": absolute(t.get("file"))} for t in viewer["transforms"]]
+        info["neuroglancer"] = _with_files(viewer, absolute)
     return info
 
 
@@ -318,8 +319,8 @@ def _smallest_types(X) -> list:
     """The smallest type for the values of each column."""
     if X.nnz and ((X.data < 0).any() or (X.data != np.round(X.data)).any()):
         return [np.float32] * X.shape[1]
-    most = np.asarray(X.max(axis=0).todense()).ravel() if X.nnz else np.zeros(X.shape[1])
-    return [np.uint8 if m < 2**8 else np.uint16 if m < 2**16 else np.uint32 for m in most]
+    most = X.max(axis=0).toarray().ravel() if X.nnz else np.zeros(X.shape[1])
+    return [np.min_scalar_type(int(m)) for m in most]
 
 
 def _read_features(file, n, size=500) -> Features:

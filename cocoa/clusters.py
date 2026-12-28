@@ -8,7 +8,7 @@ import pandas as pd
 
 from scipy.cluster.hierarchy import fcluster, leaves_list
 
-__all__ = ["EqualBalance", "ProportionalBalance", "cut", "cut_balanced"]
+__all__ = ["EqualBalance", "ProportionalBalance", "cut", "cut_balanced", "mark_unlinked"]
 
 
 @dataclass(frozen=True)
@@ -73,40 +73,47 @@ class ProportionalBalance:
 BALANCES = {"equal": EqualBalance(), "proportional": ProportionalBalance()}
 
 
-def cut(
-    Z: np.ndarray,
-    *,
-    n: int | None = None,
-    height: float | None = None,
-    parts: np.ndarray | None = None,
-) -> np.ndarray:
-    """Cut a dendrogram into a number of clusters, or at a height.
+def mark_unlinked(Z: np.ndarray, parts: np.ndarray) -> np.ndarray:
+    """Put joins of neurons from different parts at an infinite height, so that no cut keeps them.
+
+    Dendrograms join all neurons in the end, even those that no neighbours link.
 
     Args:
         Z: A linkage as used by SciPy.
+        parts: A number for each neuron. Those with the same number are linked.
+    """
+    n = len(parts)
+    part = np.concatenate([parts, np.full(n - 1, -1)])
+    for node, (a, b) in enumerate(Z[:, :2].astype(np.int64), start=n):
+        if part[a] == part[b]:
+            part[node] = part[a]
+    Z = np.array(Z, dtype=float)
+    Z[part[n:] < 0, 2] = np.inf
+    return Z
+
+
+def cut(Z: np.ndarray, *, n: int | None = None, height: float | None = None) -> np.ndarray:
+    """Cut a dendrogram into a number of clusters, or at a height.
+
+    Args:
+        Z: A linkage as used by SciPy. Joins at an infinite height are always cut.
         n: How many clusters to make. There can be fewer if several joins have the same height.
         height: Or the height at which to cut.
-        parts: As in `cut_balanced`.
 
     Returns:
         A number for each neuron, as in `cut_balanced`.
     """
     if (n is None) == (height is None):
         raise ValueError("Say either how many clusters to make or at which height to cut.")
-    Z = np.array(Z, dtype=float)
-    if parts is not None:
-        n_parts = len(np.unique(parts))
-        if n is not None and n < n_parts:
-            raise ValueError(
-                f"There are {n_parts:,} groups of neurons without any neighbours in common, so at least "
-                f"that many clusters. Cannot make {n:,}."
-            )
-        # These joins are the highest already. Now they are out of reach
-        across = ~_of_one_part(Z[:, :2].astype(np.int64), np.asarray(parts))
-        Z[across, 2] = np.finfo(float).max
-    if n is not None:
-        return _numbered(fcluster(Z, n, "maxclust"), Z)
-    return _numbered(fcluster(Z, height, "distance"), Z)
+    if n is None:
+        return _numbered(fcluster(Z, min(height, np.finfo(float).max), "distance"), Z)
+    parts = 1 + np.isinf(Z[:, 2]).sum()
+    if n < parts:
+        raise ValueError(
+            f"There are {parts:,} groups of neurons without any neighbours in common, so at least "
+            f"that many clusters. Cannot make {n:,}."
+        )
+    return _numbered(fcluster(Z, n, "maxclust"), Z)
 
 
 def cut_balanced(
@@ -116,22 +123,19 @@ def cut_balanced(
     *,
     min_height: float | None = None,
     max_height: float | None = None,
-    parts: np.ndarray | None = None,
 ) -> np.ndarray:
     """Cut a dendrogram into clusters that are as small as possible, but still balanced.
 
     Starts at the top and splits as long as both halves are accepted by the balance rule.
 
     Args:
-        Z: A linkage as used by SciPy.
+        Z: A linkage as used by SciPy. Joins at an infinite height are always split.
         groups: The group of each neuron, such as its dataset.
         balance: "proportional", "equal", one of the classes above for other limits, or your own
             function. It gets the number of neurons per group (one row per possible cluster) and
             the share of each group among all neurons, and returns which rows are fine.
         min_height: Do not split below this height, even if both halves would be fine.
         max_height: Always split above this height, whatever the halves look like.
-        parts: A number for each neuron. Neurons with different ones are never in one cluster.
-            Dendrograms join all neurons in the end, even those that no neighbours link.
 
     Returns:
         A number for each neuron. Similar clusters have similar numbers, starting with 1.
@@ -159,8 +163,7 @@ def cut_balanced(
         keep &= Z[:, 2] <= max_height
     if min_height is not None:
         keep |= Z[:, 2] <= min_height
-    if parts is not None:
-        keep &= _of_one_part(children, np.asarray(parts))
+    keep &= np.isfinite(Z[:, 2])
     # From the top down, every node belongs to the cluster of its parent, if that is one
     cluster = np.arange(2 * n - 1)
     for i in range(n - 2, -1, -1):
@@ -168,16 +171,6 @@ def cut_balanced(
         if keep[i] or cluster[node] != node:
             cluster[children[i]] = cluster[node]
     return _numbered(cluster[:n], Z)
-
-
-def _of_one_part(children, parts):
-    """Whether all neurons below each join are from the same part."""
-    n = len(parts)
-    part = np.concatenate([parts, np.full(n - 1, -1)])
-    for node, (a, b) in enumerate(children, start=n):
-        if part[a] == part[b]:
-            part[node] = part[a]
-    return part[n:] >= 0
 
 
 def _numbered(cluster, Z):

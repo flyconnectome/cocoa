@@ -138,12 +138,10 @@ def combine_neighbors(neighbors: dict[str, Neighbors], features, weights) -> Nei
     row, column = keys // n, keys % n
     total = np.zeros(len(keys))
     for (name, (known, distance)), weight in zip(pairs.items(), weights):
-        at = pd.Index(known).get_indexer(keys)
-        found = at >= 0
-        d = np.ones(len(keys))
-        d[found] = np.minimum(distance[at[found]], 1)
-        if name in features:
-            d[~found] = _cosine(features[name].X, row[~found], column[~found])
+        d = np.full(len(keys), np.nan)
+        d[np.searchsorted(keys, known)] = np.minimum(distance, 1)
+        new = np.isnan(d)
+        d[new] = _cosine(features[name].X, row[new], column[new]) if name in features else 1
         total += weight * d
     order = np.lexsort((total, row))
     place = pd.Series(row).groupby(row).cumcount().to_numpy()

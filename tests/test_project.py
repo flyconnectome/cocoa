@@ -16,8 +16,7 @@ from scipy.spatial.distance import cdist, squareform
 import cocoa as cc
 
 from cocoa import viewer
-from cocoa.clusters import EqualBalance, ProportionalBalance, cut, cut_balanced
-from cocoa.neighbors import linked_parts
+from cocoa.clusters import EqualBalance, ProportionalBalance, cut, cut_balanced, mark_unlinked
 from cocoa.project import Project
 from helpers import made_up
 from reference_data import MAX_DIST, read
@@ -196,19 +195,24 @@ def test_neurons_without_links_are_never_together():
     table = pd.concat([p.neurons, p.neurons.iloc[:3].assign(id=[1, 2, 3], label="odd")], ignore_index=True)
     q = Project(table, verbose=False).add("connectivity", features=X).cluster()
     assert q.table().groupby("cluster").label.nunique().max() == 1
-    assert len(np.unique(linked_parts(q.neighbors["connectivity"]))) >= 4
+    # Also for those who cut it themselves
+    Z = q.dendrograms["connectivity"]
+    assert np.isinf(Z[:, 2]).sum() >= 3
+    assert sch.fcluster(Z, 1e9, "distance").max() == 1 + np.isinf(Z[:, 2]).sum()
 
 
 def test_neurons_without_links_are_apart_however_they_are_cut():
     """This was only so for balanced clusters."""
     Z = np.array([[0, 1, 0.1, 2], [2, 3, 0.2, 2], [4, 5, 0.9, 4]])
-    parts = np.array([7, 7, 5, 5])
     assert cut(Z, height=1).tolist() == [1, 1, 1, 1]
-    assert cut(Z, height=1, parts=parts).tolist() == [1, 1, 2, 2]
-    assert cut(Z, n=2, parts=parts).tolist() == [1, 1, 2, 2]
-    assert cut(Z, n=3, parts=parts).tolist() == [1, 1, 2, 3]
+    Z = mark_unlinked(Z, np.array([7, 7, 5, 5]))
+    assert Z[:, 2].tolist() == [0.1, 0.2, np.inf]
+    assert cut(Z, height=1).tolist() == cut(Z, height=np.inf).tolist() == [1, 1, 2, 2]
+    assert cut(Z, n=2).tolist() == [1, 1, 2, 2]
+    assert cut(Z, n=3).tolist() == [1, 1, 2, 3]
+    assert cut_balanced(Z, list("xyxy"), min_height=np.inf).tolist() == [1, 1, 2, 2]
     with pytest.raises(ValueError, match="2 groups of neurons without any neighbours in common"):
-        cut(Z, n=1, parts=parts)
+        cut(Z, n=1)
 
 
 def test_one_cluster_with_most_neurons_is_reported():
@@ -304,6 +308,36 @@ def test_replacing_features_removes_what_was_made_from_them():
     p = project().embed().build_dendrogram()
     p.add("connectivity", features=np.ones((120, 1)))
     assert not (p.neighbors or p.embeddings or p.dendrograms)
+
+
+def test_replacing_features_removes_combinations_with_them(capsys):
+    """These have another name, so they were kept."""
+    p = project().add("one", features=np.eye(120)[:, :3] + 1)
+    p.add("nblast", neighbors=shape(p))
+    p.combine(["connectivity", "one"], name="both").cluster("both", n=3)
+    p.combine(["both", "nblast"], name="all").cluster("all", n=6, column="six")
+    p.verbose = True
+    p.find_neighbors("one", k=3)  # does not matter, as features were combined
+    assert not capsys.readouterr().out and {"both", "all"} <= set(p.dendrograms)
+    p.find_neighbors("both", k=3)
+    assert "all" not in p.neighbors and "both" in p.features and list(p.clusters) == []
+    p.combine(["both", "nblast"], name="all").add("one", features=np.ones((120, 1)))
+    assert "features 'both'" in (said := capsys.readouterr().out) and "neighbors 'all'" in said
+    assert list(p.features) == ["connectivity", "one"] and list(p.neighbors) == ["nblast"]
+    # A name can be used again for something that was made from it
+    p.combine(["connectivity", "one"], name="one").embed("one")
+    assert "one" in p.features and "one" in p.embeddings
+
+
+def test_neighbours_that_do_not_say_their_distances():
+    """As in projects made by bigclust."""
+    p = project().find_neighbors()
+    want = p.build_dendrogram().dendrograms["connectivity"]
+    p.neighbors["connectivity"] = p.neighbors["connectivity"]._replace(metric="unknown")
+    assert (p.build_dendrogram().dendrograms["connectivity"] == want).all()
+    indices, distances = shape(p)
+    with pytest.raises(ValueError, match="needs distances from 0 to 1"):
+        p.add("far", neighbors=(indices, distances * 99)).build_dendrogram("far")
 
 
 def test_combining_features():
@@ -471,6 +505,11 @@ def test_projects_are_not_overwritten_by_accident(full, tmp_path):
     # Files that are not needed any more are gone, but not those of the user
     assert (tmp_path / "p" / "thesis.txt").exists() and not (tmp_path / "p" / "dendrogram_0.parquet").exists()
     assert len(list(tmp_path.iterdir())) == 1  # nothing is left behind
+    for folder, file in [("elsewhere", "a.ply"), ("elsewhere", "b.ply"), ("p", "mine.ply"), ("elsewhere", "a.ply")]:
+        (tmp_path / folder).mkdir(exist_ok=True)
+        (tmp_path / folder / file).touch()
+        full.save(tmp_path / "p", neuropil=tmp_path / folder / file, overwrite=True)
+    assert {f.name for f in (tmp_path / "p").glob("*.ply")} == {"a.ply", "mine.ply"}
     (tmp_path / "notes").mkdir()
     (tmp_path / "notes" / "thesis.txt").touch()
     with pytest.raises(FileExistsError, match="has other files"):

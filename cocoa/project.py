@@ -10,11 +10,11 @@ import knnect
 import numpy as np
 import pandas as pd
 
-from .clusters import cut, cut_balanced
+from .clusters import cut, cut_balanced, mark_unlinked
 from .features import Features, as_features
 from .ids import as_ids
 from .neighbors import (
-    Neighbors, all_distances, as_neighbors, combine_features, combine_neighbors, find_neighbors,
+    METRICS, Neighbors, all_distances, as_neighbors, combine_features, combine_neighbors, find_neighbors,
     linked_parts, rows_of,
 )
 
@@ -60,7 +60,8 @@ class Project:
         mapping: The shared labels of all neurons in the datasets, including partners.
         neighbors: Nearest neighbours by name.
         embeddings: Positions in two dimensions by name.
-        dendrograms: Linkages as in SciPy, by name.
+        dendrograms: Linkages as in SciPy, by name. Neurons that no neighbours link are joined at an
+            infinite height.
         clusters: A number for each neuron, by the name of the column in `table`.
         history: What was done, with all settings.
         info: Settings for bigclust, as in the file `info` of its projects: `name`, `description`,
@@ -142,14 +143,17 @@ class Project:
         if method == "ward":
             if name not in self.features:
                 raise ValueError(f"Ward's method needs features, but {name!r} only has neighbours.")
+            if metric not in METRICS:
+                self._say(f"Using cosine distances, as the neighbours of {name!r} do not say which they have")
+                metric = "cosine"
             Z = knnect.ward(self.features[name].X, indices, metric=metric)
         elif method == "average":
-            if metric == "euclidean":
+            if metric == "euclidean" or distances[indices >= 0].max(initial=0) > 1:
                 raise ValueError("Average linkage needs distances from 0 to 1, so use cosine distances or Ward's method.")
             Z = knnect.average(indices, distances)
         else:
             raise ValueError(f"`method` must be ward or average, not {method!r}.")
-        self._store("dendrograms", name, Z)
+        self._store("dendrograms", name, mark_unlinked(Z, linked_parts(self.neighbors[name])))
         return self._did("build_dendrogram", name, method=method)
 
     def cluster(
@@ -185,13 +189,12 @@ class Project:
         if column in self.neurons:
             raise ValueError(f"`neurons` has a column {column!r} already. Choose another name.")
         Z = self._dendrogram(name)
-        parts = linked_parts(self.neighbors[name]) if name in self.neighbors else None
         limits = {"min_height": min_height, "max_height": max_height}
         if n is not None or height is not None:
             if limits != {"min_height": None, "max_height": None}:
                 raise ValueError("`min_height` and `max_height` are for balanced clusters only.")
             settings = {"n": n, "height": height}
-            clusters = cut(Z, n=n, height=height, parts=parts)
+            clusters = cut(Z, n=n, height=height)
         else:
             groups = self._column(by)
             if groups.nunique() < 2:
@@ -200,7 +203,7 @@ class Project:
                     "number of clusters with `n=`, or at a height with `height=`."
                 )
             settings = {"balance": balance, "by": by, **limits}
-            clusters = cut_balanced(Z, groups, balance, parts=parts, **limits)
+            clusters = cut_balanced(Z, groups, balance, **limits)
             if min_height is None:
                 self._warn_if_stuck(clusters, Z)
         self.clusters[column] = clusters
@@ -260,14 +263,15 @@ class Project:
         if weights.shape != (len(names),) or (weights < 0).any() or not weights.sum() > 0:
             raise ValueError("`weights` must have one positive number for each name.")
         weights = weights / weights.sum()
-        if all(n in self.features for n in names):
+        of = "features" if all(n in self.features for n in names) else "neighbors"
+        if of == "features":
             new = combine_features({n: self.features[n] for n in names}, weights)
         else:
             known = {n: self._neighbors(n) for n in names}
             if wrong := [n for n, nb in known.items() if nb.metric == "euclidean"]:
                 raise ValueError(f"Distances must go from 0 to 1. Find neighbours of {wrong[0]!r} with cosine distances.")
             new = combine_neighbors(known, self.features, weights)
-        return self._put(name, new)._did("combine", name, names=names, weights=weights.tolist())
+        return self._put(name, new)._did("combine", name, names=names, of=of, weights=weights.tolist())
 
     # ----------------------------------------------------------------- looking
 
@@ -352,27 +356,44 @@ class Project:
 
     def _store(self, kind, name, result):
         """Store a result, and remove what was made from the previous one."""
-        gone = []
-        for later in MADE_FROM[kind]:
-            if later == "clusters":
-                source = {h["column"]: h["name"] for h in self.history if h["step"] == "cluster"}
-                names = [column for column in self.clusters if source.get(column) == name]
-            else:
-                names = [name] if name in getattr(self, later) else []
-            for n in names:
-                del getattr(self, later)[n]
-                gone.append(f"clusters {n!r}" if later == "clusters" else later.removesuffix("s"))
-        if gone:
+        if gone := self._remove_later(kind, name):
             self._say(f"Removed what was made from the previous {kind} of {name!r}: {', '.join(gone)}")
         getattr(self, kind)[name] = result
-        return self
 
     def _put(self, name, new):
         """Store features or neighbours that take the place of all others with this name."""
-        kind = "features" if isinstance(new, Features) else "neighbors"
-        self._store("features", name, None)
-        del self.features[name]
-        return self._store(kind, name, new)
+        self._store("features", name, new)
+        if isinstance(new, Neighbors):
+            self.neighbors[name] = self.features.pop(name)
+        return self
+
+    def _remove_later(self, kind, name) -> list[str]:
+        """Remove everything that was made from a result, and say what it was."""
+        gone = []
+        for later, key in self._made_from(kind, name):
+            if key in getattr(self, later):
+                del getattr(self, later)[key]
+                gone.append(later.removesuffix("s") if key == name else f"{later} {key!r}")
+                gone += self._remove_later(later, key)
+        return gone
+
+    def _made_from(self, kind, name) -> list[tuple[str, str]]:
+        """The kinds and names of results that were made from this one."""
+        cut_from = {h["column"]: h["name"] for h in self.history if h["step"] == "cluster"}
+        found = []
+        for later in MADE_FROM.get(kind, []):
+            if later == "clusters":
+                found += [(later, column) for column, source in cut_from.items() if source == name]
+            else:
+                found.append((later, name))
+        # Combinations have a name of their own, and only the last one with a name is still there
+        made = {h["name"]: h for h in self.history if h["step"] in ("add", "combine")}
+        for other, h in made.items():
+            if other == name or name not in h.get("names", []):
+                continue
+            if kind == "features" or (kind == h["of"] and name in self.neighbors):
+                found.append((h["of"], other))
+        return found
 
     def _warn_if_stuck(self, clusters, Z):
         """A single odd split near the top can keep many types together."""
@@ -380,7 +401,7 @@ class Project:
         if size > max(len(self) / 3, 100):
             warnings.warn(
                 f"One cluster has {size:,} of the {len(self):,} neurons, because the split below it is "
-                f"not balanced. Use `max_height` to split it anyway. The highest join is at {Z[-1, 2]:.3g}.",
+                f"not balanced. Use `max_height` to split it anyway. The highest join is at {Z[np.isfinite(Z[:, 2]), 2].max():.3g}.",
                 stacklevel=3,
             )
 

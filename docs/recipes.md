@@ -65,6 +65,14 @@ p.history                                   # every step with its settings
 All of them have one row per neuron, in the order of `p.neurons`. IDs can occur in several datasets, so
 use rows, or `dataset` and `id` together.
 
+Neurons that no neighbours link are joined at an infinite height in the dendrogram, so that no cut puts
+them together. SciPy cannot draw that, so replace it first:
+
+```python
+Z = p.dendrograms["connectivity"]
+scipy.cluster.hierarchy.dendrogram(np.where(np.isinf(Z), 2, Z))    # any number above all others
+```
+
 ## Part of a project
 
 ```python
