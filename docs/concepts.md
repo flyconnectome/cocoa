@@ -10,8 +10,9 @@ a group that has no name yet. A neuron can have several. In the male CNS, for ex
 | malecns | 10001 | DNp01 | type | malecns |
 | malecns | 10001 | Giant Fiber | hemibrainType | hemibrain |
 
-`source` is the column of the annotations, and `vocabulary` says whose name it is. Neurons that were
-grouped but not named have labels such as "mcns_group_10063", which are nobody's name. `Neurons.labels`
+`source` is the column of the annotations, and `vocabulary` says whose name it is. The male
+CNS also has groups, which approximate types within the dataset and are usually finer than these.
+They get labels such as "mcns_group_10063", without a vocabulary. `Neurons.labels`
 is this table for *all* neurons of the dataset, because partners need labels, too.
 
 Which columns are labels depends on the dataset. cocoa has a [`Recipe`][cocoa.Recipe] for hemibrain
@@ -70,6 +71,14 @@ datasets use the same name for different neurons, but finds fewer matches.
 When several ways to split a group are equally good, the choice is arbitrary, but always the same.
 
 With a single dataset, there is nothing to match, and each neuron gets its most specific label.
+Groups are only used for neurons without a type. To compare neurons by these finer groups instead:
+
+```python
+p = cc.align(mcns, mapper=GraphMapper(prefer_groups=True))
+```
+
+The mapping can be used again, which saves the few seconds that it takes:
+`cc.align(..., mapper=p.mapping)`.
 
 ## Groups
 

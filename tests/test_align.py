@@ -220,6 +220,11 @@ def test_one_dataset_prefers_names_to_groups():
     table = labels(a={i: ["AVLP040", f"mcns_group_{i // 2}"] for i in range(4)} | {9: "mcns_group_9"})
     table["vocabulary"] = table.vocabulary.where(~table.label.str.startswith("mcns"))
     assert set(mapped(table).values()) == {"AVLP040", "mcns_group_9"}
+    finer = mapped(table, prefer_groups=True)
+    assert set(finer.values()) == {"mcns_group_0", "mcns_group_1", "mcns_group_9"}
+    # But not if they are no finer than the type
+    table.loc[table.label == "mcns_group_1", "label"] = "mcns_group_0"
+    assert set(mapped(table, prefer_groups=True).values()) == {"AVLP040", "mcns_group_9"}
 
 
 def test_the_graph_shows_why_neurons_match():
@@ -252,6 +257,15 @@ def test_recipe_for_the_male_cns():
         (5, "mcns_instance_7", "nobody"),
         (7, "mcns_instance_7", "nobody"),
     ]
+
+
+def test_morphology_types_of_hemibrain():
+    """neuPrint does not have them, but they follow from the types."""
+    ann = read("hemibrain_annotations").rename(columns={"bodyId": "id"}).dropna(subset="type")
+    found = cc.make_labels(ann, cc.RECIPES["hemibrain"], "hemibrain")
+    assert set(found.vocabulary) == {"hemibrain"}
+    coarse = found[found.source == "type without suffix"].label
+    assert coarse.tolist() == ann.morphology_type.tolist()
 
 
 def test_annotations_can_be_spelled_differently():
@@ -370,8 +384,7 @@ def test_neurons_from_connecto():
     n = cc.Neurons(ds, "/T.*", rois="A")
     assert n.dataset == n.name == "hemibrain" and n.ids.tolist() == [1, 2] and not ds.asked
     assert len(n.edges) and ds.asked == [{"via": "server", "rois": "A", "by_roi": False}]
-    with pytest.warns(UserWarning, match=r'no morphology_type.*annotations="github"'):
-        assert n.labels.label.tolist() == ["T1", "T2", "T3"]
+    assert n.labels.label.unique().tolist() == ["T1", "T2", "T3"]
     # Not the one that connecto fills up from other columns
     assert ds.asked[1] == {"type": ("type",)}
 
@@ -435,6 +448,12 @@ def test_what_is_missing_is_explained(args, kwargs, attribute, error):
     n = cc.Neurons("me", *args, annotations=ann, **kwargs)
     with pytest.raises(ValueError, match=error):
         getattr(n, attribute)
+
+
+def test_annotations_without_some_of_the_labels():
+    ann = pd.DataFrame({"id": [1], "type": ["LC4"]})
+    with pytest.warns(UserWarning, match="malecns have no flywireType, hemibrainType, mancType"):
+        assert cc.Neurons("malecns", [1], annotations=ann).labels.label.tolist() == ["LC4"]
 
 
 def test_annotations_of_your_own():
@@ -601,7 +620,7 @@ def test_neurons_without_connections():
 def test_live():
     import connecto as co
 
-    hb = cc.Neurons(co.Hemibrain(annotations="github"), "/FC1.*")
+    hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
     mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
     p = cc.align(hb, mcns, split_by="side")
     assert len(p.neurons.group.unique()) == 4

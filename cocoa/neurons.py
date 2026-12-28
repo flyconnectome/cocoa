@@ -24,7 +24,7 @@ class Neurons:
     """Neurons of one dataset, with their connections and labels.
 
     ```python
-    hb = cc.Neurons(co.Hemibrain(annotations="github"), "/FC1.*")
+    hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
     mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")
     fish = cc.Neurons("fish2", ids, edges="fish2_edges.feather", labels=my_types)
     ```
@@ -136,7 +136,7 @@ class Neurons:
             if self._labels is not None:
                 there = ", ".join(map(str, self.annotations.columns))
                 raise ValueError(f"{message}. There are: {there}.")
-            warnings.warn(f"{message}, so fewer labels will match. {self.recipe.hint}", stacklevel=3)
+            warnings.warn(f"{message}, so fewer labels will match.", stacklevel=3)
         return make_labels(self.annotations, self.recipe, self.dataset)
 
     @cached_property

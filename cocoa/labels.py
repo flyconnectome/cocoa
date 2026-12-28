@@ -7,7 +7,7 @@ Labels are a plain table with one row per label of a neuron:
 | `dataset`, `id` | The neuron |
 | `label` | For example "DA1_lPN" |
 | `source` | Where it is from, which is usually a column of the annotations |
-| `vocabulary` | Whose name it is, such as FlyWire's. Empty for groups of neurons without a name |
+| `vocabulary` | Whose name it is, such as FlyWire's. Empty for groups, which have no name |
 
 A neuron's most specific label comes first.
 """
@@ -31,16 +31,18 @@ class Recipe:
     Args:
         columns: Columns with labels, most specific first, and whose names they hold.
         too_coarse: Labels to ignore, such as "KC", which stands for thousands of neurons.
-        groups: If given, neurons that were grouped but not named get labels that start with
-            this. Such a group has the ID of one of its neurons, in the column `group` or as
+        groups: If given, groups of neurons get labels that start with this, such as
+            "mcns_group_10063". They approximate types within the dataset and are usually finer
+            than its types. A group has the ID of one of its neurons, in the column `group` or as
             an instance such as "10063_L".
-        hint: Where to find columns that are missing from some sources of annotations.
+        fine_suffix: A pattern for endings that tell fine types apart. Labels of the first column
+            also count without it: "FB4P_a" is a "FB4P", too.
     """
 
     columns: Mapping[str, str]
     too_coarse: frozenset[str] = frozenset()
     groups: str = ""
-    hint: str = ""
+    fine_suffix: str = ""
 
     def find(self, annotations: pd.DataFrame) -> dict[str, str]:
         """The columns that are there, by their name in the recipe.
@@ -53,9 +55,10 @@ class Recipe:
 
 
 RECIPES = {
+    # The labels without suffix are its morphology types, which neuPrint does not have. The rule
+    # holds for all 5,629 types, with aSP-g3A as the only exception.
     "hemibrain": Recipe(
-        columns={"type": "hemibrain", "morphology_type": "hemibrain"},
-        hint='`co.Hemibrain(annotations="github")` has all of them.',
+        columns={"type": "hemibrain"}, fine_suffix=r"_[a-z]$|(?<=^aSP-g3)A$"
     ),
     "malecns": Recipe(
         columns={
@@ -91,6 +94,11 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
         )
     parts = {name: annotations[column] for name, column in found.items()}
     vocabulary = {name: recipe.columns[name] for name in found}
+    if recipe.fine_suffix:
+        first = next(iter(parts))
+        name = f"{first} without suffix"
+        parts[name] = parts[first].astype("string").str.replace(recipe.fine_suffix, "", regex=True)
+        vocabulary[name] = vocabulary[first]
     if recipe.groups:
         for name, groups in _group_labels(annotations, recipe.groups).items():
             parts[f"unnamed {name}"] = groups
@@ -130,7 +138,7 @@ def _plain(column) -> str:
 
 
 def _group_labels(annotations: pd.DataFrame, prefix: str) -> dict[str, pd.Series]:
-    """Labels such as "mcns_group_10063" for neurons that were grouped but not named."""
+    """Labels such as "mcns_group_10063" for groups of neurons."""
     ids = annotations["id"].astype("Int64")
     parts = {}
     if "group" in annotations:

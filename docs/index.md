@@ -27,7 +27,7 @@ This takes the FC1 neurons of the central complex from hemibrain and the male CN
 import cocoa as cc
 import connecto as co
 
-hb = cc.Neurons(co.Hemibrain(annotations="github"), "/FC1.*")
+hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
 mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
 
 p = cc.align(hb, mcns, split_by="side")

@@ -247,8 +247,13 @@ neurons apart that have the same labels in different columns.
 Live results differ from the old code in two known ways: connecto includes small fragments as
 partners, which lowers `cn_frac`, and it drops self-connections.
 
-With a single dataset, neurons are only called after their group if they have no name. The old
-code named about 29,000 male CNS neurons after their left/right pair, although they have a type.
+With a single dataset, neurons are only called after their group if they have no type. The old
+code preferred groups, which are finer. `GraphMapper(prefer_groups=True)` still does.
+
+The mapper stays in Python. For FlyWire and the male CNS, with 315,000 neurons and seven columns
+of types, it takes 3 s instead of 14 s, and 279,775 of 279,811 neurons get the same label as before.
+Coarse labels such as `supertype` make it slower (7.5 s), as splitting them up again takes most of
+the time. If that ever matters, this one step would be the one to move to Rust.
 
 All of hemibrain and the central brain of the male CNS (57,561 neurons, 60 million connections)
 take 9 s and 4.4 GB of memory, most of it for loading the connections.

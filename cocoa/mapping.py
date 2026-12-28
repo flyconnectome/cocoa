@@ -22,7 +22,8 @@ class GraphMapper:
     p = cc.align(hb, mcns, mapper=mapper)
     ```
 
-    With a single dataset, each neuron gets its most specific label.
+    With a single dataset, each neuron gets its most specific label, which is the one that the
+    fewest neurons have.
 
     Args:
         strict: Only match labels of the same vocabulary. The hemibrain type "PS008" then
@@ -33,6 +34,9 @@ class GraphMapper:
         keep: Labels to use even if not all datasets have them.
         names: What to call neurons that belong together: "first" uses the simplest of their
             labels, and "all" lists all of them, separated by semicolons.
+        prefer_groups: With a single dataset, treat groups like any other label. They approximate
+            types within the dataset, and are usually finer than those. By default, they are only
+            used for neurons without a type.
     """
 
     def __init__(
@@ -44,6 +48,7 @@ class GraphMapper:
         exclude: Iterable[str] = (),
         keep: Iterable[str] = (),
         names: str = "first",
+        prefer_groups: bool = False,
     ):
         if names not in ("first", "all"):
             raise ValueError(f"`names` must be 'first' or 'all', got {names!r}.")
@@ -53,6 +58,7 @@ class GraphMapper:
         self.exclude = _as_list(exclude)
         self.keep = _as_list(keep)
         self.names = names
+        self.prefer_groups = prefer_groups
 
     def map(self, labels: pd.DataFrame) -> pd.DataFrame:
         """The shared label of each neuron, as a table with `dataset`, `id` and `label`.
@@ -116,12 +122,13 @@ class GraphMapper:
         return labels
 
     def _most_specific(self, labels):
-        """The name with the fewest neurons, or the group if a neuron has no name."""
+        """The label with the fewest neurons. Groups come last, or are only used for ties."""
         labels = labels.drop_duplicates(["dataset", "id", "label"])
         n = labels.label.map(labels.label.value_counts())
-        labels = labels.assign(n=n, unnamed=labels.vocabulary.isna())
+        labels = labels.assign(n=n, group=labels.vocabulary.isna())
         # Stable, so that the first column wins if there is no other difference
-        labels = labels.sort_values(["unnamed", "n"], kind="stable")
+        order = ["n", "group"] if self.prefer_groups else ["group", "n"]
+        labels = labels.sort_values(order, kind="stable")
         labels = labels.drop_duplicates(["dataset", "id"])[["dataset", "id", "label"]]
         return labels.sort_values(["dataset", "id"], ignore_index=True)
 
