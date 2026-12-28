@@ -186,6 +186,7 @@ def _extract_from_tree(
     min_dist=None,
     min_dist_diff=None,
     verbose=False,
+    pool=None,
 ):
     """Run the homogeneity walk over a dendrogram given as flat arrays.
 
@@ -202,6 +203,14 @@ def _extract_from_tree(
                     Labels for each observation, in the same order as the leafs.
     eval_func/max_dist/min_dist/min_dist_diff/verbose
                     See `extract_homogeneous_clusters`.
+    pool :          (labels, counts) tuple, optional
+                    Sorted unique labels of the whole pool and the number of
+                    observations per label. Use this when `tree` only covers part
+                    of the pool (e.g. one connected component) so that homogeneity
+                    is still judged against all datasets. In that case the root
+                    of `tree` is judged too and, if it fails `eval_func`, all its
+                    observations are returned as singletons: no cluster within it
+                    can pass.
 
     Returns
     -------
@@ -217,7 +226,11 @@ def _extract_from_tree(
     # Encode the labels as integer codes. `np.unique` sorts, so counting into
     # these codes gives us per-cluster counts in the same (sorted) order that
     # `np.unique(..., return_counts=True)` would.
-    uniq, codes = np.unique(labels, return_inverse=True)
+    if pool is None:
+        uniq, codes = np.unique(labels, return_inverse=True)
+    else:
+        uniq = np.asarray(pool[0])
+        codes = np.searchsorted(uniq, labels)
     n_unique_ds = len(uniq)
 
     # Number of observations per label for every node in the dendrogram
@@ -228,7 +241,7 @@ def _extract_from_tree(
     if _wants_context(eval_func):
         # The root holds the composition of the whole pool being clustered -
         # that's what we compare each candidate cluster against
-        pool_counts = counts[-1]
+        pool_counts = counts[-1] if pool is None else np.asarray(pool[1])
         proportions = pool_counts / pool_counts.sum()
         pool_size = int(pool_counts.sum())
 
@@ -253,6 +266,14 @@ def _extract_from_tree(
         def _eval_child(node, child):
             c = counts[child]
             return eval_func(c[c > 0], n_unique_ds)
+
+    # When `tree` is only part of the pool, it may itself fail the criterion
+    # (e.g. a connected component lacking a dataset). The walk below never judges
+    # its starting node, so check it here - otherwise it would become a cluster.
+    if pool is not None:
+        root = len(children) - 1
+        if not _eval_child(root, root):
+            return np.arange(n_obs)
 
     # Find clusters
     clusters = {}
@@ -481,26 +502,42 @@ def extract_homogeneous_clusters_graph(
     tree_heights    Calibrate `min_dist` / `max_dist` / `min_dist_diff`.
 
     """
+    labels = np.asarray(labels)
     n_obs = len(labels)
     if isinstance(graph, (str, Path)):
         graph = read_knn_graph(graph, verbose=verbose)
     dists = _knn_distance_graph(graph, n_obs, verbose=verbose)
 
-    def cut(sub_dists, sub_labels):
+    # Transform distances into similarities once for the whole graph so that
+    # data-dependent transforms (e.g. "gaussian") are the same for every component
+    sim = _to_similarity(dists, similarity, verbose=verbose)
+    total_weight = sim.sum()
+
+    # Judge homogeneity against the whole pool, not just the current component
+    uniq, codes = np.unique(labels, return_inverse=True)
+    pool_counts = np.bincount(codes, minlength=len(uniq))
+
+    def cut(sub_sim, sub_labels):
+        children, parent, node_dist, n = _paris_tree(
+            sub_sim,
+            similarity=None,  # already similarities
+            weights=weights,
+            monotonic=monotonic,
+            verbose=verbose,
+        )
+        # Paris heights scale with 1 / (total edge weight) of the graph they are
+        # computed on -> put each component on the scale of the full graph so that
+        # `min_dist`/`max_dist` mean the same everywhere
+        node_dist = node_dist * (sub_sim.sum() / total_weight)
         return _extract_from_tree(
-            _paris_tree(
-                sub_dists,
-                similarity=similarity,
-                weights=weights,
-                monotonic=monotonic,
-                verbose=verbose,
-            ),
+            (children, parent, node_dist, n),
             labels=sub_labels,
             eval_func=eval_func,
             max_dist=max_dist,
             min_dist=min_dist,
             min_dist_diff=min_dist_diff,
             verbose=verbose,
+            pool=(uniq, pool_counts),
         )
 
     # Cluster each connected component on its own. Paris joins components at
@@ -509,9 +546,9 @@ def extract_homogeneous_clusters_graph(
     # stops the walk immediately, collapsing everything into one cluster. A
     # bridge between unrelated components carries no similarity information
     # anyway, so there is nothing to lose by cutting them apart first.
-    n_comp, comp = connected_components(dists, directed=False)
+    n_comp, comp = connected_components(sim, directed=False)
     if n_comp == 1:
-        return cut(dists, labels)
+        return cut(sim, labels)
 
     printv(
         f"Graph has {n_comp:,} connected components - clustering each separately.",
@@ -532,7 +569,7 @@ def extract_homogeneous_clusters_graph(
             cl[members] = n_cl
             n_cl += 1
             continue
-        sub = cut(dists[members][:, members], labels[members])
+        sub = cut(sim[members][:, members], labels[members])
         cl[members] = sub + n_cl
         n_cl += int(sub.max()) + 1
 
@@ -1330,6 +1367,10 @@ def _knn_distance_graph(knn, n_obs, verbose=False):
     else:
         weights = weights[order]
 
+    # Exact zero distances (e.g. identical vectors) are the strongest edges but
+    # sparse operations treat zeros as absent -> floor them at a negligible value
+    weights = np.maximum(weights, _SIM_EPS)
+
     graph = coo_matrix((weights, (rows, cols)), shape=(n_obs, n_obs)).tocsr()
 
     # KNN is not a symmetric relation. `maximum` is the right symmetriser: for a
@@ -1673,14 +1714,19 @@ def _merge_similar_clusters(
 
             to_merge.append([c1, c2])
 
-    # Deduplicate
-    to_merge = list(set([tuple(sorted(p)) for p in to_merge]))
+    if not to_merge:
+        return cl
 
-    cl2 = cl.copy()
-    for p in to_merge:
-        cl2[cl2 == p[1]] = p[0]
+    # Merge transitively (e.g. A-B and B-C -> A-B-C) - applying the pairs one
+    # by one would depend on their order and on the cluster IDs
+    uniq, inv = np.unique(cl, return_inverse=True)
+    pairs = np.searchsorted(uniq, np.asarray(to_merge))
+    pair_graph = coo_matrix(
+        (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(uniq), len(uniq))
+    )
+    _, merged = connected_components(pair_graph, directed=False)
 
-    return cl2
+    return merged[inv]
 
 
 def bootstrap_prob(
