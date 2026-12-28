@@ -91,8 +91,8 @@ Rust         neighbours, UMAP, dendrogram, 2-hop         knows nothing about neu
 | Object | Contents |
 |---|---|
 | `Neurons` | Dataset, IDs, edges, labels |
-| `Edges` | `pre, post, weight`, optionally `roi`. A thin wrapper around a table |
-| `Labels` | Table of `dataset, id, label, source` |
+| Edges | A plain table: `pre, post, weight`, optionally `roi` |
+| Labels | A plain table: `dataset, id, label, source, vocabulary` |
 | `Features` | Sparse matrix, plus what each column means |
 | `Neighbors` | Two arrays: indices and distances |
 | `Dendrogram` | SciPy linkage, plus the leaf order |
@@ -216,29 +216,56 @@ present code), and the dendrogram for the same data under 60 s.
 
 General improvements only:
 
-- [ ] Fix: large CAVE queries can be cut short without notice. Split and check them, as cocoa does.
-- [ ] Fix: paging through CAVE tables by offset can repeat or miss rows. Page by ID.
-- [ ] Check and fix: Clio passes `dataset=` where filters are expected.
-- [ ] Add: official edge files per release (download, cache, standard columns).
+- [x] Fix: large CAVE queries can be cut short without notice. Split and check them, as cocoa does.
+- [x] Fix: paging through CAVE tables by offset can repeat or miss rows. Page by ID.
+- [x] Check and fix: Clio passes `dataset=` where filters are expected.
+- [x] Add: official edge files per release (download, cache, standard columns).
 - [ ] Add: neuropil completeness (for the noise models).
-- [ ] Add: published hemibrain annotations from GitHub, and Clio for MANC.
+- [x] Add: published hemibrain annotations from GitHub.
+- [x] FlyWire counts the newer ("Princeton") synapses on both backends, like Codex.
+- [ ] Add: Clio for MANC.
+
+The fixes are in [connecto #1](https://github.com/schlegelp/connecto/pull/1). BANC is read
+from CAVE until neuPrint has it, and FANC cannot be read at the moment, as its CAVE server
+does not find the dataset (as of 2026-12-28). Both are being followed up with the servers'
+maintainers.
 
 ### 3. Align, for two datasets
 
-- [ ] `Neurons`, `Edges`, `Labels`, `Features`, `align`.
-- [ ] Recipes for hemibrain and maleCNS.
-- [ ] `GraphMapper` working from `Labels`.
-- [ ] First documentation pages, published from here on.
+- [x] `Neurons`, `Features`, `align`. Edges and labels are plain tables, as a wrapper added nothing.
+- [x] Recipes for hemibrain and maleCNS.
+- [x] `GraphMapper` working from a table of labels. It is `cocoa.mapping.GraphMapper` until the
+  old one goes in phase 5.
+- [x] First documentation pages. They are published once GitHub Pages is switched on.
 
 Done when: results match the reference from phase 0, or each difference is explained.
-Known ones: connecto includes small fragments as partners, which lowers `cn_frac`, and it
-drops self-connections.
+
+They do, for all 1,120 neurons and all but one of 53,641 mapped neurons and partners. That one
+has the type CL090_d and is now called that. The old mapper called it CL090_c, because it told
+neurons apart that have the same labels in different columns.
+
+Live results differ from the old code in two known ways: connecto includes small fragments as
+partners, which lowers `cn_frac`, and it drops self-connections.
+
+With a single dataset, neurons are only called after their group if they have no type. The old
+code preferred groups, which are finer. `GraphMapper(prefer_groups=True)` still does.
+
+The mapper stays in Python. For FlyWire and the male CNS, with 315,000 neurons and seven columns
+of types, it takes 3 s instead of 14 s, and 279,775 of 279,811 neurons get the same label as before.
+Coarse labels such as `supertype` make it slower (7.5 s), as splitting them up again takes most of
+the time. If that ever matters, this one step would be the one to move to Rust.
+
+All of hemibrain and the central brain of the male CNS (57,561 neurons, 60 million connections)
+take 9 s and 4.4 GB of memory, most of it for loading the connections.
 
 ### 4. Project
 
 - [ ] `find_neighbors`, `embed`, `build_dendrogram`, `cluster`, `combine`, `add`, `table`.
 - [ ] Balance rules (`EqualBalance`, `ProportionalBalance`) carried over.
 - [ ] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
+- [ ] Count connections while reading the file, instead of loading all of them first. A trial
+  needed 1 to 2 GB instead of 7. For `edges="file"`, connecto has to offer its file in parts.
+  Add up parts of several million rows, as small ones are slow.
 - [ ] `save`, `cc.open`, `show`.
 - [ ] First pre-release on PyPI (`1.0.0a1`).
 
@@ -247,7 +274,9 @@ without exceeding 8 GB of memory.
 
 ### 5. The other datasets, and removal of the old code
 
-- [ ] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`.
+- [ ] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`. Columns need alternative
+  names, as each source of annotations has its own: FlyWire's types are in `type` on neuPrint and
+  in `cell_type` on GitHub.
 - [ ] Remove the old modules and requirements (fafbseg, scikit-network, umap-learn, ...).
 - [ ] Rewrite the example notebooks. BANC is the example of an alignment in progress.
 - [ ] Complete the documentation.

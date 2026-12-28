@@ -21,6 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
+    "connecto>=0.5.0",
     "numpy",
     "pandas",
     "pyarrow",
@@ -34,7 +35,7 @@ dependencies = [
     "requests",
     "umap-learn",
     "neuprint-python",
-    "networkx",
+    "networkx>=3.2",
     "clio-py",
     "tqdm",
     "ipywidgets", # tqdm complains without it in notebooks
@@ -43,6 +44,7 @@ dependencies = [
 [project.optional-dependencies]
 graph = ["scikit-network"]
 dev = ["cocoa[graph]", "pytest>=8.0", "ruff>=0.15"]
+docs = ["zensical>=0.0.50", "mkdocstrings[python]>=1.0.6"]
 
 [project.urls]
 Repository = "https://github.com/flyconnectome/cocoa"
@@ -58,10 +60,22 @@ include = ["cocoa/**/*.py", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["network: asks live servers, so it needs logins. Run with `pytest -m network`"]
+addopts = "-m 'not network'"
 
 [tool.ruff]
 extend-exclude = ["*.ipynb"]
 
 [tool.ruff.lint]
-# Only outright mistakes, as long as the old code is around
-select = ["E9", "F63", "F7", "F82"]
+select = ["E", "F", "W", "B"]
+ignore = [
+    "E501", # line length
+    "B905", # zip(strict=): ours always have the same length
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Only outright mistakes in the old code, which goes away in phase 5 of docs/PLAN.md
+"cocoa/{__init__,bigclust,cluster,cluster_utils,compare,composition,distance,eval,mappers,plotting,utils}.py" = ["E4", "E7", "F4", "F54", "F81", "F84", "W", "B"]
+"cocoa/{datasets,models}/**" = ["E4", "E7", "F4", "F54", "F81", "F84", "W", "B"]
+"{tests,tools}/*.py" = ["E402"]
+"tools/make_reference.py" = ["F401"]
