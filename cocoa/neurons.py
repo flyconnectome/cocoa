@@ -107,7 +107,7 @@ class Neurons:
             )
         fields = None
         by_name = isinstance(self._labels, (str, list, tuple))  # means the column as connecto has it
-        if self.recipe and "type" in self.recipe.columns and not by_name:
+        if self.recipe and not by_name and any("type" in names for names in self.recipe.names):
             # connecto fills gaps in it from other columns, which are labels of their own here
             fields = {"type": ("type",)}
         return self.source.annotations.get(fields=fields, verbose=False)
@@ -138,7 +138,7 @@ class Neurons:
             )
         if self.recipe is None:
             return as_labels(self._labels, self.dataset)
-        missing = self.recipe.columns.keys() - self.recipe.find(self.annotations).keys()
+        missing = self.recipe.vocabularies.keys() - self.recipe.find(self.annotations).keys() - self.recipe.optional
         if missing:
             message = f"The annotations of {self.dataset} have no {', '.join(sorted(missing))}"
             if self._labels is not None:

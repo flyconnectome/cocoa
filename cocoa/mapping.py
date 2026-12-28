@@ -1,24 +1,28 @@
 """Finding labels that several datasets share. docs/concepts.md explains how it works."""
 
 import itertools
+import warnings
 
 from collections.abc import Iterable, Mapping
 
 import networkx as nx
+import numpy as np
 import pandas as pd
 
 from .labels import split
 
 __all__ = ["GraphMapper"]
 
+# More types than this for one shared label are suspicious. The most among hemibrain, FlyWire, the
+# male CNS and MANC is 12.
+CLUMP = 20
+
 
 class GraphMapper:
     """Finds the labels that datasets share, from a table of labels.
 
     ```python
-    from cocoa.mapping import GraphMapper
-
-    mapper = GraphMapper(synonyms={"Giant Fiber": "DNp01"})
+    mapper = cc.GraphMapper(synonyms={"Giant Fiber": "DNp01"})
     p = cc.align(hb, mcns, mapper=mapper)
     ```
 
@@ -34,6 +38,9 @@ class GraphMapper:
         keep: Labels to use even if not all datasets have them.
         names: What to call neurons that belong together: "first" uses the simplest of their
             labels, and "all" lists all of them, separated by semicolons.
+        min_share: Ignore the name that a neuron has in another dataset if fewer neurons of its type
+            share it, and most neurons with this name are of another type. These are mistakes in
+            most cases, and a single one can tie two large types together. 0 to use all names.
         prefer_groups: With a single dataset, treat groups like any other label. They approximate
             types within the dataset, and are usually finer than those. By default, they are only
             used for neurons without a type.
@@ -48,6 +55,7 @@ class GraphMapper:
         exclude: Iterable[str] = (),
         keep: Iterable[str] = (),
         names: str = "first",
+        min_share: float = 0.05,
         prefer_groups: bool = False,
     ):
         if names not in ("first", "all"):
@@ -58,6 +66,7 @@ class GraphMapper:
         self.exclude = _as_list(exclude)
         self.keep = _as_list(keep)
         self.names = names
+        self.min_share = min_share
         self.prefer_groups = prefer_groups
 
     def map(self, labels: pd.DataFrame) -> pd.DataFrame:
@@ -74,6 +83,7 @@ class GraphMapper:
         if n_datasets < 2:
             return self._most_specific(labels)
 
+        labels = labels[~self._contradicts(labels)]
         neurons, whole = self._graph(labels)
         shared = []
         for connected in _pieces(whole, n_datasets):
@@ -90,6 +100,7 @@ class GraphMapper:
             kept = labels.loc[labels.plain.isin(self.keep), mapping.columns]
             # The first of each neuron, which is the shared one if there is one
             mapping = pd.concat([mapping, kept]).drop_duplicates(["dataset", "id"])
+        self._warn_of_clumps(mapping, labels)
         return mapping.sort_values(["dataset", "id"], ignore_index=True)
 
     def graph(self, labels: pd.DataFrame, around: str | Iterable[str]) -> nx.Graph:
@@ -100,6 +111,7 @@ class GraphMapper:
         """
         around = _as_list(around)
         labels = self._prepare(labels)
+        labels = labels[~self._contradicts(labels)]
         neurons, G = self._graph(labels)
         prefixes = {"", *labels.prefix}  # or as in the results of `map`
         found = {label: [p + label for p in prefixes if p + label in G] for label in around}
@@ -120,6 +132,42 @@ class GraphMapper:
         labels = labels.assign(plain=labels.label, prefix=prefix if self.strict else "")
         labels["label"] = labels.prefix + labels.plain
         return labels
+
+    def _contradicts(self, labels) -> np.ndarray:
+        """Which names from other datasets do not fit the type of a neuron. See `min_share`."""
+        own = self._own_types(labels)
+        n_type = own.groupby(["dataset", "type"], as_index=False).size()
+
+        foreign = labels[labels.vocabulary.notna() & (labels.vocabulary != labels.dataset)].drop_duplicates(["dataset", "id", "vocabulary", "label"])
+        name = ["dataset", "vocabulary", "label"]
+        n = foreign.merge(own).groupby([*name, "type"], as_index=False).size()
+        n = n.merge(n_type, on=["dataset", "type"], suffixes=("", "_type"))
+        by_name = n.groupby(name)["size"]
+        # Rare among those with this name, and also among those of this type, or if the name
+        # clearly belongs to another type
+        n["wrong"] = (n["size"] < self.min_share * by_name.transform("sum")) & (
+            (n["size"] < self.min_share * n.size_type) | (by_name.transform("max") > by_name.transform("sum") / 2)
+        )
+        wrong = n.loc[n.wrong, [*name, "type"]].merge(own)[["dataset", "id", "vocabulary", "label"]]
+        keys = ["dataset", "id", "vocabulary", "label"]
+        return pd.MultiIndex.from_frame(labels[keys]).isin(pd.MultiIndex.from_frame(wrong[keys]))
+
+    def _own_types(self, labels) -> pd.DataFrame:
+        """What neurons are called in their own dataset, in the column `type`."""
+        return self._most_specific(labels[labels.vocabulary == labels.dataset]).rename(columns={"label": "type"})
+
+    def _warn_of_clumps(self, mapping, labels):
+        """Mistakes in labels can tie types together that have nothing in common."""
+        types = mapping.merge(self._own_types(labels)).groupby(["label", "dataset"]).type.nunique()
+        types = types.groupby("label").max().sort_values(ascending=False)
+        if len(clumps := types[types > CLUMP]):
+            some = ", ".join(f"{label!r} ({n:,} types)" for label, n in clumps.head(3).items())
+            warnings.warn(
+                f"{len(clumps):,} shared labels combine suspiciously many types: {some}. Mistakes in "
+                "labels can be the reason. `GraphMapper` can ignore more of them with a higher "
+                "`min_share`, or some labels with `exclude`. Its `graph` shows what is connected.",
+                stacklevel=4,
+            )
 
     def _most_specific(self, labels):
         """The label with the fewest neurons. Groups come last, or are only used for ties."""

@@ -23,28 +23,16 @@ classifiers = [
 dependencies = [
     "connecto>=0.5.0",
     "knnect>=0.1.0",
-    "numpy",
-    "pandas",
-    "pyarrow",
-    "scipy",
-    "scikit-learn",
-    "sea-serpent",
-    "seaborn",
-    "matplotlib",
-    "fafbseg>=3.0.0",
-    "pytz", # imported by fafbseg, which does not declare it
-    "requests",
-    "umap-learn",
-    "neuprint-python",
     "networkx>=3.2",
-    "clio-py",
-    "tqdm",
-    "ipywidgets", # tqdm complains without it in notebooks
+    "numpy>=1.24",
+    "pandas>=2.2",
+    "pyarrow>=14.0",
+    "scipy>=1.11",
 ]
 
 [project.optional-dependencies]
-graph = ["scikit-network"]
-dev = ["cocoa-connectomics[graph]", "pytest>=8.0", "ruff>=0.15"]
+flytable = ["connecto[flytable]"] # annotations that are only for members of the projects
+dev = ["pytest>=8.0", "ruff>=0.15"]
 docs = ["zensical>=0.0.50", "mkdocstrings[python]>=1.0.6"]
 
 [project.urls]
@@ -77,8 +65,4 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Only outright mistakes in the old code, which goes away in phase 5 of docs/PLAN.md
-"cocoa/{__init__,bigclust,cluster,cluster_utils,compare,composition,distance,eval,mappers,plotting,utils}.py" = ["E4", "E7", "F4", "F54", "F81", "F84", "W", "B"]
-"cocoa/{datasets,models}/**" = ["E4", "E7", "F4", "F54", "F81", "F84", "W", "B"]
-"{tests,tools}/*.py" = ["E402"]
-"tools/make_reference.py" = ["F401"]
+"tests/*.py" = ["E402"]

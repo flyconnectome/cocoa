@@ -1,25 +1,20 @@
-# There is some weird behaviour with importing the utils module here vs that in the datasets module.
-# Relative imports are fine but to make the base utils module available at top level we have to
-# import it before the datasets module, and give it another name.
-from . import utils as core_utils
+"""Compare neurons between connectomes. See https://flyconnectome.github.io/cocoa/."""
 
-from .cluster import *
-from .plotting import *
-from .datasets import *
-from .cluster_utils import *
-from .composition import *
-from .compare import *
-from .mappers import SimpleMapper, GraphMapper
-
-# The new interface, see docs/PLAN.md. Its GraphMapper is in cocoa.mapping, until the old one goes.
+from .__version__ import __version__
 from .alignment import align
+from .clusters import EqualBalance, ProportionalBalance
 from .edges import read_edges
 from .features import Features
 from .labels import RECIPES, Recipe, make_labels
+from .mapping import GraphMapper
 from .neighbors import Neighbors, two_hop
 from .neurons import Neurons
 from .project import Project
-from .storage import open
+from .storage import open as open  # not in __all__, where it would replace that of Python
 from .viewer import show
 
-
+__all__ = [
+    "align", "EqualBalance", "Features", "GraphMapper", "make_labels", "Neighbors", "Neurons",
+    "Project", "ProportionalBalance", "read_edges", "Recipe", "RECIPES", "show", "two_hop",
+    "__version__",
+]
