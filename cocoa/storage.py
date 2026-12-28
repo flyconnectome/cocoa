@@ -5,6 +5,7 @@ bigclust does not know, such as dendrograms, goes into files of its own, which a
 "cocoa" in the file `info`.
 """
 
+import filecmp
 import json
 import shutil
 import tempfile
@@ -93,24 +94,47 @@ def save(
                 viewer, lambda file: _bring(file, folder)
             )
 
-        path.mkdir(exist_ok=True)
         old = _own_files(path)
+        files = sorted(file.name for file in folder.iterdir())
         # A file of the user stays theirs, even if it is part of the project
-        info["cocoa"]["files"] = sorted(f.name for f in folder.iterdir() if f.name in old or not (path / f.name).exists())
+        others = [file for file in files if file not in old and (path / file).exists()]
+        for file in others:
+            if not _same(path / file, folder / file):
+                raise FileExistsError(f"{path / file} is not part of the project, but would be replaced.")
+        info["cocoa"]["files"] = [file for file in files if file not in others]
+        info = json.dumps(_plain(info), indent=2, default=repr, allow_nan=False)
+
+        path.mkdir(exist_ok=True)
         # From here on, there is no project until the new one is complete
         (path / "info").unlink(missing_ok=True)
         for file in old:
             (path / file).unlink(missing_ok=True)
-        for file in folder.iterdir():
-            shutil.move(file, path / file.name)
-        (path / "info").write_text(json.dumps(info, indent=2, default=repr))
+        for file in files:
+            shutil.move(folder / file, path / file)
+        (path / "info").write_text(info)
     return path
+
+
+def _same(a, b) -> bool:
+    return a.is_file() and filecmp.cmp(a, b, shallow=False)
+
+
+def _plain(x):
+    """Settings as JSON has them. It knows no infinity, and nothing of NumPy."""
+    if isinstance(x, dict):
+        return {str(k): _plain(v) for k, v in x.items()}
+    if isinstance(x, (np.ndarray, np.generic)):
+        return _plain(x.tolist())
+    if isinstance(x, (list, tuple, set)):
+        return [_plain(v) for v in x]
+    return repr(x) if isinstance(x, float) and not np.isfinite(x) else x
 
 
 def _write(project, folder) -> dict:
     """Write all tables, and return what goes into the file `info`."""
 
     def write(table, stem) -> str:
+        table = table.assign(**{c: _of_one_kind(table[c]) for c in table if table[c].dtype == object})
         table.to_parquet(folder / f"{stem}.parquet", index=False)
         return f"{stem}.parquet"
 
@@ -157,6 +181,15 @@ def _write(project, folder) -> dict:
     }
 
 
+def _of_one_kind(column) -> pd.Series:
+    """Text if there are different kinds of values, such as numbers in only one of the datasets."""
+    try:
+        pa.array(column, from_pandas=True)
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        return column.where(column.isna(), column.astype(str))
+    return column
+
+
 def _own_files(path) -> set[str]:
     """The files of the project in a folder, apart from `info`. All others are the user's."""
     if not (path / "info").is_file():
@@ -180,6 +213,10 @@ def _with_files(viewer, change) -> dict:
         viewer["neuropil_mesh"] = change(viewer["neuropil_mesh"])
     if "transforms" in viewer:
         viewer["transforms"] = [t | {"file": change(t.get("file"))} for t in viewer["transforms"]]
+    if isinstance(viewer.get("parts"), dict):
+        viewer["parts"] = viewer["parts"] | {
+            key: change(viewer["parts"][key]) for key in ("index", "files") if key in viewer["parts"]
+        }
     return viewer
 
 
@@ -190,8 +227,11 @@ def _bring(file, folder):
     source = Path(file).expanduser()
     if not source.is_file():
         return file
-    shutil.copy(source, folder / source.name)
-    return source.name
+    name, i = source.name, 1
+    while (folder / name).exists() and not _same(folder / name, source):
+        name, i = f"{source.stem}_{i}{source.suffix}", i + 1
+    shutil.copy(source, folder / name)
+    return name
 
 
 def open(path: str | Path) -> Project:
@@ -225,12 +265,18 @@ def open(path: str | Path) -> Project:
 
     def find(spec):
         """Copies made by bigclust do not have the files that it does not know."""
-        file = path / _file(spec)
-        if file.is_file():
-            return file
-        warnings.warn(f"{file.name} is missing, so this part of the project is, too.", stacklevel=3)
+        file = _file(spec)
+        if (path / file).is_file():
+            return path / file
+        why = "is on the web, which cocoa cannot read" if "://" in file else "is missing"
+        warnings.warn(f"{file} {why}, so this part of the project is missing, too.", stacklevel=3)
 
-    neurons = _read_table(path / _file(info["meta"]))
+    def need(spec):
+        if "://" in (file := _file(spec)):
+            raise ValueError(f"cocoa cannot read projects with files on the web. Download {file} first.")
+        return path / file
+
+    neurons = _read_table(need(info["meta"]))
     if "group" not in neurons:
         neurons["group"] = neurons["dataset"]
     clusters = {c: neurons.pop(c).to_numpy() for c in own.get("clusters", []) if c in neurons}
@@ -240,8 +286,8 @@ def open(path: str | Path) -> Project:
     p = Project(neurons, clusters=clusters, history=own.get("history", []), info=_absolute(info, path))
     for name, spec in own.get("features", features).items():
         if file := find(spec):
-            p.features[name] = _read_features(file, len(p))
             columns = path / str(spec.get("columns")) if isinstance(spec, dict) else path
+            p.features[name] = _read_features(file, len(p), with_ids=not columns.is_file())
             if columns.is_file():
                 p.features[name] = Features(p.features[name].X, pd.read_parquet(columns))
     for name, spec in own.get("neighbors", neighbors).items():
@@ -249,7 +295,7 @@ def open(path: str | Path) -> Project:
             metric = spec.get("metric", "unknown")
             p.neighbors[name] = as_neighbors(_read_table(file), len(p))._replace(metric=metric)
     for e in entries:
-        xy = neurons[e["columns"]] if e.get("columns") else _read_table(path / e["file"])
+        xy = neurons[e["columns"]] if e.get("columns") else _read_table(need(e))
         p.embeddings[e["name"]] = xy.to_numpy(np.float32)
     for name, spec in own.get("dendrograms", {}).items():
         if file := find(spec):
@@ -271,10 +317,22 @@ def _absolute(info, path) -> dict:
         info["meta"] = {k: v for k, v in meta.items() if k not in ("file", "last_updated")}
 
     def absolute(file):
-        return str(path / file) if isinstance(file, str) and (path / file).is_file() else file
+        # Some stand for several files, with {shard} in their name
+        there = isinstance(file, str) and "://" not in file and ((path / file).is_file() or "{" in file)
+        return str(path / file) if there else file
+
+    def shapes(source):
+        """Only shapes in a folder can be relative to the project."""
+        if isinstance(source, dict):
+            return {k: shapes(v) for k, v in source.items()}
+        if isinstance(source, str) and source.startswith("skeletons://"):
+            return f"skeletons://{path / Path(source.removeprefix('skeletons://')).expanduser()}"
+        return source
 
     if viewer := info.get("neuroglancer"):
-        info["neuroglancer"] = _with_files(viewer, absolute)
+        info["neuroglancer"] = viewer = _with_files(viewer, absolute)
+        if "source" in viewer:
+            viewer["source"] = shapes(viewer["source"])
     return info
 
 
@@ -295,6 +353,9 @@ def _write_features(features, ids, file):
     names = pd.MultiIndex.from_frame(features.columns.astype(str))
     if features.columns.shape[1] == 1:
         names = names.get_level_values(0)
+    if names.has_duplicates:
+        # Not allowed in Parquet. The file with the columns has the original names
+        names = pd.Index([f"{'/'.join(np.atleast_1d(name))} ({i})" for i, name in enumerate(names)])
     types = _smallest_types(X)
     row = sum(np.dtype(t).itemsize for t in types)
     n = max(PART // max(row, 1), 1)
@@ -323,13 +384,18 @@ def _smallest_types(X) -> list:
     return [np.min_scalar_type(int(m)) for m in most]
 
 
-def _read_features(file, n, size=500) -> Features:
-    """Read a table with mostly zeros, some columns at a time."""
+def _read_features(file, n, size=500, with_ids=False) -> Features:
+    """Read a table with mostly zeros, some columns at a time.
+
+    `with_ids` if the first or last column can have the IDs, as the format of bigclust allows.
+    """
     if file.suffix != ".parquet":
-        return as_features(_read_table(file).select_dtypes("number"), None, n)
+        table = _read_table(file)
+        return as_features(table[_no_ids(list(table))].select_dtypes("number"), None, n)
     source = pq.ParquetFile(file)
     index = (source.schema_arrow.pandas_metadata or {}).get("index_columns", [])
     names = [name for name in source.schema_arrow.names if name not in (ID, *map(str, index))]
+    names = _no_ids(names) if with_ids else names
     rows, values, ends = [], [], [0]
     for start in range(0, len(names), size):
         for column in source.read(columns=names[start : start + size]).columns:
@@ -341,7 +407,12 @@ def _read_features(file, n, size=500) -> Features:
     entries = [np.concatenate(x) if x else np.empty(0, t) for x, t in ((values, np.float32), (rows, np.int32))]
     X = csc_matrix((*entries, ends), (source.metadata.num_rows, len(names))).tocsr()
     # How pandas would name them. Names can have several levels, such as direction and label
-    columns = source.schema_arrow.empty_table().to_pandas().columns.to_frame(index=False)
+    columns = source.schema_arrow.empty_table().select(names).to_pandas().columns.to_frame(index=False)
     if columns.shape[1] == 1:
         columns.columns = ["label"]
     return as_features(Features(X, columns), None, n)
+
+
+def _no_ids(names) -> list:
+    ends = {0, len(names) - 1}
+    return [name for i, name in enumerate(names) if not (i in ends and name in ("id", "index", ID))]

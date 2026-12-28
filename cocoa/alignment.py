@@ -105,7 +105,14 @@ def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
             if vocabulary != neurons.dataset:
                 table[f"label_{vocabulary}"] = _of(table.id, own).label
     if neurons.has_annotations:
-        known = _of(table.id, neurons.annotations)
+        try:
+            known = _of(table.id, neurons.annotations)
+        except Exception as e:
+            if split_by is not None:
+                raise
+            # Good to have, but not needed for neurons with labels of your own
+            warnings.warn(f"There are no annotations for {neurons.name!r}, as this failed: {e}", stacklevel=3)
+            return table
         for column in known.columns.intersection(KNOWN):
             table[column] = known[column].astype(object)
     if split_by is None:

@@ -56,7 +56,9 @@ def by_direction(X, names) -> Features:
 
 def as_features(given, columns, n: int) -> Features:
     """Features from anything that looks like a table with one row per neuron."""
-    if not isinstance(given, Features):
+    if isinstance(given, Features):
+        given = Features(csr_matrix(given.X, dtype=np.float32), given.columns.reset_index(drop=True))
+    else:
         if isinstance(given, pd.DataFrame):
             columns = list(given.columns) if columns is None else columns
             sparse = len(given.columns) and all(isinstance(t, pd.SparseDtype) for t in given.dtypes)

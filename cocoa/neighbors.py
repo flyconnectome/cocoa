@@ -1,5 +1,7 @@
 """Nearest neighbours of neurons, and features made from connections."""
 
+import warnings
+
 from typing import NamedTuple
 
 import knnect
@@ -76,25 +78,32 @@ def as_neighbors(given, n: int) -> Neighbors:
             f"Neighbours must be two arrays of the same shape, with one row for each of the {n:,} "
             f"neurons. Got {indices.shape} and {distances.shape}."
         )
-    if indices.dtype.kind not in "iu" or indices.min(initial=-1) < -1 or indices.max(initial=0) >= n:
+    whole = indices.dtype.kind in "iu"
+    indices = indices.astype(np.int64) if whole else indices
+    if not whole or indices.min(initial=-1) < -1 or indices.max(initial=0) >= n:
         raise ValueError(
             f"Neighbours must be given by their row in the project, from 0 to {n - 1:,}, or -1 for "
             "none. These may be IDs."
         )
     if (distances[indices >= 0] < 0).any() or np.isnan(distances[indices >= 0]).any():
         raise ValueError("Distances must be numbers of 0 or more. Turn similarities into distances.")
-    distances[indices < 0] = np.inf
-    return Neighbors(indices.astype(np.int32), distances, metric)
+    itself = indices == np.arange(n)[:, None]
+    return without(Neighbors(indices.astype(np.int32), distances, metric), itself)
+
+
+def without(nb: Neighbors, which: np.ndarray) -> Neighbors:
+    """Leave out some of the listed neighbours. The others are nearest first."""
+    gone = which | (nb.indices < 0)
+    indices, distances = np.where(gone, -1, nb.indices), np.where(gone, np.inf, nb.distances)
+    order = np.argsort(distances, axis=1, kind="stable")
+    return Neighbors(*(np.take_along_axis(x, order, axis=1) for x in (indices, distances)), nb.metric)
 
 
 def rows_of(nb: Neighbors, rows: np.ndarray) -> Neighbors:
     """The neighbours of some neurons among each other, with their new row numbers."""
     new = np.full(len(nb.indices) + 1, -1, dtype=np.int32)  # the last is for -1, which means none
     new[rows] = np.arange(len(rows))
-    indices, distances = new[nb.indices[rows]], nb.distances[rows].copy()
-    distances[indices < 0] = np.inf
-    order = np.argsort(distances, axis=1, kind="stable")
-    return Neighbors(*(np.take_along_axis(x, order, axis=1) for x in (indices, distances)), nb.metric)
+    return without(Neighbors(new[nb.indices[rows]], nb.distances[rows], nb.metric), np.False_)
 
 
 def two_hop(neurons: Neurons, keep: int = 200) -> Features:
@@ -119,8 +128,18 @@ def two_hop(neurons: Neurons, keep: int = 200) -> Features:
 
 def combine_features(features: dict[str, Features], weights) -> Features:
     """Side by side, so that similarities are the average of those of each kind."""
+    for name, f in features.items():
+        if none := (f.X.getnnz(axis=1) == 0).sum():
+            warnings.warn(
+                f"{none:,} neurons have no {name!r} features. They are compared by the others alone.",
+                stacklevel=3,
+            )
     blocks = [_unit(f.X, np.sqrt(w)) for f, w in zip(features.values(), weights)]
-    columns = [f.columns.assign(kind=name) for name, f in features.items()]
+    columns = [
+        # What was combined before keeps its parts apart
+        f.columns.assign(kind=name + "/" + f.columns.kind if "kind" in f.columns else name)
+        for name, f in features.items()
+    ]
     return Features(hstack(blocks, format="csr"), pd.concat(columns, ignore_index=True))
 
 
@@ -143,6 +162,8 @@ def combine_neighbors(neighbors: dict[str, Neighbors], features, weights) -> Nei
         new = np.isnan(d)
         d[new] = _cosine(features[name].X, row[new], column[new]) if name in features else 1
         total += weight * d
+    related = total < 1 - 1e-6
+    row, column, total = row[related], column[related], total[related]
     order = np.lexsort((total, row))
     place = pd.Series(row).groupby(row).cumcount().to_numpy()
     indices = np.full((n, place.max(initial=0) + 1), -1, dtype=np.int32)
@@ -170,13 +191,13 @@ def _unit(X, length=1.0):
 
 
 def _cosine(X, a, b, size=100_000):
-    """Cosine distances between pairs of rows."""
+    """Cosine distances between pairs of rows, from 0 to 1."""
     X = _unit(X)
     out = np.empty(len(a))
     for i in range(0, len(a), size):
         part = slice(i, i + size)
         out[part] = 1 - np.asarray(X[a[part]].multiply(X[b[part]]).sum(axis=1)).ravel()
-    return out
+    return np.clip(out, 0, 1)
 
 
 def linked_parts(nb: Neighbors) -> np.ndarray:

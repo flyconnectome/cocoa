@@ -5,6 +5,8 @@ import json
 import urllib.error
 import urllib.request
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -644,3 +646,189 @@ def test_sparse_tables_stay_sparse():
     assert p.features["frame"].X.nnz == 0
     with pytest.raises(ValueError, match="either `features` or `neighbors`"):
         p.add("both", features=X, neighbors=shape(p))
+
+
+# ----------------------------------------------- found in review: own neighbours
+
+
+def test_neurons_are_not_their_own_neighbours(tmp_path):
+    """NBLAST lists them. Together with features, their distance was a little below 0."""
+    p = project()
+    D = cdist(p.features["connectivity"].X.toarray(), p.features["connectivity"].X.toarray(), "cosine")
+    indices = np.argsort(D, axis=1, kind="stable")[:, :5].astype(np.uint32)
+    p.add("nblast", neighbors=(indices, np.take_along_axis(D, indices.astype(int), axis=1).clip(0)))
+    assert not (p.neighbors["nblast"].indices == np.arange(120)[:, None]).any()
+    p.combine(["connectivity", "nblast"]).embed("combined").build_dendrogram("combined")
+    p.save(tmp_path / "p")
+    cc.open(tmp_path / "p")
+
+
+def test_listed_but_unrelated_neurons_are_not_linked():
+    p = project()
+    p.add("nblast", neighbors=shape(p, k=119))
+    indices, distances, _ = p.neighbors["nblast"]
+    p.add("nblast", neighbors=(indices, np.where(distances > 0.9, 1, distances))).cluster("nblast", height=1)
+    assert same_clusters(p.clusters["cluster"], p.neurons.label)
+
+
+def test_features_with_negative_values_can_be_combined_with_neighbours():
+    p = project().add("shape", features=np.random.default_rng(0).normal(size=(120, 4)))
+    p.add("nblast", neighbors=shape(p)).combine(["shape", "nblast"], name="both").build_dendrogram("both")
+    listed = p.neighbors["both"].distances[p.neighbors["both"].indices >= 0]
+    assert 0 <= listed.min() and listed.max() < 1
+
+
+# --------------------------------------------------- found in review: features
+
+
+def test_other_kinds_of_sparse_tables():
+    p = project()
+    X, columns = p.features["connectivity"].X, p.features["connectivity"].columns
+    p.add("other", features=cc.Features(X.tocsc().astype(float), columns))
+    np.testing.assert_allclose(p.distances("other"), p.distances())
+
+
+def test_missing_features_are_reported():
+    p = project()
+    size = np.ones((120, 1))
+    size[:2] = 0
+    with pytest.warns(UserWarning, match="2 neurons have no 'size' features"):
+        p.add("size", features=size).combine(["connectivity", "size"])
+
+
+def test_repeated_names_of_features(tmp_path):
+    p = project().add("a", features=np.eye(120)[:, :3], columns=["x", "x", "y"])
+    p.add("b", features=np.eye(120)[:, 3:5] + 1)
+    with pytest.warns(UserWarning, match="no 'a' features"):
+        p.combine(["a", "b"], name="ab")
+    p.combine(["ab", "connectivity"], name="all").embed("all").save(tmp_path / "p")
+    q = cc.open(tmp_path / "p")
+    assert q.features["a"].columns.label.tolist() == ["x", "x", "y"]
+    assert set(q.features["all"].columns.kind) == {"ab/a", "ab/b", "connectivity"}
+    np.testing.assert_allclose(q.distances("all"), p.distances("all"), atol=1e-6)
+
+
+# ---------------------------------------------------- found in review: results
+
+
+def test_an_embedding_that_came_without_neighbours_is_kept():
+    p = project().embed()
+    p.neighbors.clear()
+    p.cluster()
+    assert p.embeddings and p.neighbors
+
+
+def test_a_combination_combined_again_keeps_its_ingredients():
+    p = project().add("a", features=np.eye(120) + 1).add("b", features=np.eye(120) + 1)
+    p.combine(["connectivity", "a"]).combine(["combined", "b"])
+    p.add("a", features=np.ones((120, 1)))
+    assert "combined" not in p.features
+    # Also if what was in between is gone
+    p.combine(["connectivity", "a"], name="x").combine(["x", "b"], name="y")
+    p.add("x", features=np.ones((120, 1))).combine(["connectivity", "b"], name="y")
+    p.add("a", features=np.ones((120, 1)))
+    assert {"x", "y"} <= set(p.features)
+
+
+def test_a_subset_has_its_own_settings():
+    p = project()
+    p.info["neuroglancer"] = {"source": "x"}
+    p.subset("label == 'A'").info["neuroglancer"]["source"] = "y"
+    assert p.info["neuroglancer"]["source"] == "x"
+
+
+def test_clusters_with_gaps_can_be_shown():
+    p = project()
+    p.clusters["mine"] = np.array(["a"] * 100 + [None] * 20, dtype=object)
+    assert "mine (1)" in repr(p)
+
+
+def test_annotations_are_not_needed_for_labels_of_your_own():
+    """Without a login, they cannot be fetched."""
+    class Offline:
+        name = "x"
+        spec = SimpleNamespace(segmentation_source=None)
+        annotations = SimpleNamespace(get=lambda **_: (_ for _ in ()).throw(ConnectionError("no login")))
+
+    edges = pd.DataFrame({"pre": [1, 2], "post": [3, 3], "weight": 5})
+    a = cc.Neurons(Offline(), [1, 2], edges=edges, labels={1: "A", 2: "A", 3: "P"})
+    b = made_up("y")
+    with pytest.warns(UserWarning, match="no annotations for 'x', as this failed: no login"):
+        p = cc.align(a, b, verbose=False)
+    assert len(p) == 4 and p.neurons.label.tolist() == ["A", "A", "A", "B"]
+
+
+# ----------------------------------------------------- found in review: saving
+
+
+def test_a_failed_save_leaves_the_old_project(full, tmp_path):
+    full.save(tmp_path / "p")
+    full.info["mine"] = {np.int64(1): np.arange(2), (1, 2): np.float32(1)}
+    full.cluster(n=5, column="five").cluster(height=np.inf, column="parts")
+    full.save(tmp_path / "p", overwrite=True)
+
+    def refuse(constant):
+        raise AssertionError(constant)
+
+    info = json.loads((tmp_path / "p" / "info").read_text(), parse_constant=refuse)
+    assert info["mine"] == {"1": [0, 1], "(1, 2)": 1}
+    full.info["mine"] = loop = {}
+    loop["loop"] = loop
+    with pytest.raises((RecursionError, ValueError)):
+        full.save(tmp_path / "p", overwrite=True)
+    assert len(cc.open(tmp_path / "p")) == 120
+
+
+def test_files_of_the_user_are_not_replaced(full, tmp_path):
+    full.save(tmp_path / "p")
+    (tmp_path / "p" / "features_1.parquet").write_text("mine")
+    full.add("size", features=np.ones((120, 1)))
+    with pytest.raises(FileExistsError, match="features_1.parquet is not part of the project"):
+        full.save(tmp_path / "p", overwrite=True)
+    assert (tmp_path / "p" / "features_1.parquet").read_text() == "mine"
+    assert len(cc.open(tmp_path / "p")) == 120
+
+
+def test_files_for_the_viewer_come_along(full, tmp_path):
+    for name in "xy":
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "t.txt").write_text(name)
+    full.info["neuroglancer"] = {
+        "transforms": [{"file": str(tmp_path / name / "t.txt")} for name in "xy"],
+        "source": {"x": "skeletons://swc/", "y": "precomputed://y"},
+        "parts": {"index": "map/index.parquet", "files": "map/{shard}.parquet"},
+    }
+    full.save(tmp_path / "p")
+    (tmp_path / "p" / "map").mkdir()
+    (tmp_path / "p" / "map" / "index.parquet").touch()
+    viewer = cc.open(tmp_path / "p").info["neuroglancer"]
+    assert [open(t["file"]).read() for t in viewer["transforms"]] == ["x", "y"]
+    assert viewer["source"] == {"x": f"skeletons://{tmp_path / 'p' / 'swc'}", "y": "precomputed://y"}
+    assert viewer["parts"]["files"] == str(tmp_path / "p" / "map" / "{shard}.parquet")
+    assert viewer["parts"]["index"] == str(tmp_path / "p" / "map" / "index.parquet")
+
+
+def test_numbers_and_text_in_one_column(full, tmp_path):
+    full.neurons["class"] = np.array([1, None] * 30 + ["a"] * 60, dtype=object)
+    full.save(tmp_path / "p")
+    assert cc.open(tmp_path / "p").neurons["class"].iloc[[0, 1, 60]].tolist() == ["1", None, "a"]
+
+
+@pytest.mark.parametrize("kind", ["parquet", "feather"])
+def test_ids_are_not_features(tmp_path, kind):
+    """In files made by others, they can be the first or last column."""
+    meta = pd.DataFrame({"id": [1, 2], "label": ["a", "b"], "dataset": "x", "u": [0.0, 1], "v": [2.0, 3]})
+    meta.to_parquet(tmp_path / "meta.parquet")
+    f = pd.DataFrame({"id": [10**9, 10**9 + 1], "f1": [1, 0], "f2": [0, 1]})
+    getattr(f, f"to_{kind}")(tmp_path / f"f.{kind}")
+    info = {"meta": "meta.parquet", "embeddings": {"columns": ["u", "v"]}, "features": f"f.{kind}"}
+    (tmp_path / "info").write_text(json.dumps(info))
+    p = cc.open(tmp_path)
+    assert p.features["embedding 1"].columns.label.tolist() == ["f1", "f2"]
+    assert p.distances("embedding 1")[0, 1] == 1
+    (tmp_path / "info").write_text(json.dumps(info | {"features": "https://x.org/f.parquet"}))
+    with pytest.warns(UserWarning, match="f.parquet is on the web"):
+        assert not cc.open(tmp_path).features
+    (tmp_path / "info").write_text(json.dumps(info | {"meta": "https://x.org/m.parquet"}))
+    with pytest.raises(ValueError, match="Download https://x.org/m.parquet first"):
+        cc.open(tmp_path)

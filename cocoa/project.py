@@ -1,7 +1,9 @@
 """Neurons, and everything that was computed for them."""
 
+import copy
 import warnings
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,7 +17,7 @@ from .features import Features, as_features
 from .ids import as_ids
 from .neighbors import (
     METRICS, Neighbors, all_distances, as_neighbors, combine_features, combine_neighbors, find_neighbors,
-    linked_parts, rows_of,
+    linked_parts, rows_of, without,
 )
 
 __all__ = ["Project"]
@@ -137,7 +139,8 @@ class Project:
                 "average" for neighbours alone. It splits off outliers first, so cut it at a
                 height and not into a number of clusters.
         """
-        indices, distances, metric = self._neighbors(name)
+        nb = self._neighbors(name)
+        metric = nb.metric
         if method is None:
             method = "ward" if name in self.features else "average"
         if method == "ward":
@@ -146,14 +149,15 @@ class Project:
             if metric not in METRICS:
                 self._say(f"Using cosine distances, as the neighbours of {name!r} do not say which they have")
                 metric = "cosine"
-            Z = knnect.ward(self.features[name].X, indices, metric=metric)
+            Z = knnect.ward(self.features[name].X, nb.indices, metric=metric)
         elif method == "average":
-            if metric == "euclidean" or distances[indices >= 0].max(initial=0) > 1:
+            if metric == "euclidean" or nb.distances[nb.indices >= 0].max(initial=0) > 1:
                 raise ValueError("Average linkage needs distances from 0 to 1, so use cosine distances or Ward's method.")
-            Z = knnect.average(indices, distances)
+            nb = without(nb, nb.distances >= 1)  # which means unrelated
+            Z = knnect.average(nb.indices, nb.distances)
         else:
             raise ValueError(f"`method` must be ward or average, not {method!r}.")
-        self._store("dendrograms", name, mark_unlinked(Z, linked_parts(self.neighbors[name])))
+        self._store("dendrograms", name, mark_unlinked(Z, linked_parts(nb)))
         return self._did("build_dendrogram", name, method=method)
 
     def cluster(
@@ -249,7 +253,8 @@ class Project:
 
         If all of them have features, similarities are averaged, and the next steps work as for
         any other features. Otherwise, distances to all known neighbours are averaged. Neurons
-        that are not listed as neighbours count as unrelated, unless there are features.
+        that are not listed as neighbours count as unrelated, unless there are features. Neurons
+        without any features of one kind are compared by the others alone.
 
         Args:
             names: What to combine.
@@ -323,7 +328,7 @@ class Project:
             self.mapping,
             neighbors={name: rows_of(nb, keep) for name, nb in own.items()},
             history=[*self.history, {"step": "subset", "of": len(self), "neurons": len(keep)}],
-            info=self.info,
+            info=copy.deepcopy(self.info),
             verbose=self.verbose,
         )
 
@@ -356,7 +361,9 @@ class Project:
 
     def _store(self, kind, name, result):
         """Store a result, and remove what was made from the previous one."""
-        if gone := self._remove_later(kind, name):
+        # New features take the place of anything with this name, also of neighbours alone
+        replaced = kind == "features" or name in getattr(self, kind)
+        if replaced and (gone := self._remove_later(kind, name)):
             self._say(f"Removed what was made from the previous {kind} of {name!r}: {', '.join(gone)}")
         getattr(self, kind)[name] = result
 
@@ -386,14 +393,28 @@ class Project:
                 found += [(later, column) for column, source in cut_from.items() if source == name]
             else:
                 found.append((later, name))
-        # Combinations have a name of their own, and only the last one with a name is still there
-        made = {h["name"]: h for h in self.history if h["step"] in ("add", "combine")}
-        for other, h in made.items():
-            if other == name or name not in h.get("names", []):
-                continue
-            if kind == "features" or (kind == h["of"] and name in self.neighbors):
-                found.append((h["of"], other))
+        for other, (of, sources) in self._combined().items():
+            if other != name and name in sources[kind]:
+                found.append((of, other))
         return found
+
+    def _combined(self) -> dict[str, tuple[str, dict[str, set]]]:
+        """What combinations are, and the features and neighbours they were made from.
+
+        Combinations can be made from others, which can be gone or replaced by now.
+        """
+        made = {}
+        for h in self.history:
+            if h["step"] == "add":
+                made.pop(h["name"], None)
+            elif h["step"] == "combine":
+                before = [made[n] for n in h["names"] if n in made]
+                sources = defaultdict(set)
+                sources["features"] = set(h["names"]).union(*(s["features"] for _, s in before))
+                if h["of"] == "neighbors":
+                    sources["neighbors"] = set(h["names"]).union(*(s["neighbors"] for _, s in before))
+                made[h["name"]] = h["of"], sources
+        return made
 
     def _warn_if_stuck(self, clusters, Z):
         """A single odd split near the top can keep many types together."""
@@ -456,5 +477,5 @@ def _describe(name, result) -> str:
     if isinstance(result, Neighbors):
         return f"{name} (up to {result.indices.shape[1]})"
     if result.ndim == 1:
-        return f"{name} ({len(np.unique(result)):,})"
+        return f"{name} ({pd.Series(result).nunique():,})"
     return name
