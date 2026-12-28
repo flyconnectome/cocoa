@@ -30,6 +30,7 @@ dependencies = [
     "seaborn",
     "matplotlib",
     "fafbseg>=3.0.0",
+    "pytz", # imported by fafbseg, which does not declare it
     "requests",
     "umap-learn",
     "neuprint-python",
