@@ -5,14 +5,16 @@ connected with, which works across datasets as long as they share names for some
 
 !!! note "Version 1.0"
 
-    These pages describe version 1.0, which is not released yet. It is used differently from 0.3:
-    see [Coming from version 0.3](migration.md).
+    These pages describe version 1.0, of which there is a release candidate. It is used differently
+    from 0.3: see [Coming from version 0.3](migration.md).
 
 ## Installation
 
 ```bash
-pip install git+https://github.com/flyconnectome/cocoa.git
+pip install cocoa-connectomics
 ```
+
+You still import it as `cocoa`, a name that is reserved on PyPI.
 
 Data is fetched by [connecto](https://schlegelp.github.io/connecto/), which also explains
 [how to log in](https://schlegelp.github.io/connecto/get-started/credentials/) to the servers of
