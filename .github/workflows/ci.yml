@@ -33,8 +33,6 @@ jobs:
         include:
           - { os: macos-latest, python-version: "3.13" }
     runs-on: ${{ matrix.os }}
-    env:
-      MPLBACKEND: agg
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -43,7 +41,6 @@ jobs:
           cache-dependency-glob: pyproject.toml
           python-version: ${{ matrix.python-version }}
       - run: uv venv && uv pip install -e ".[dev]"
-      # Tests that need a network are left out by default (see pyproject.toml)
       - run: uv run --no-sync pytest -v --durations=5
 
   # On every run, so that a broken package shows before a release

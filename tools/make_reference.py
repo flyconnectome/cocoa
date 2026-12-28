@@ -1,14 +1,14 @@
 """Record what cocoa 0.3 calculates, for the tests to compare against.
 
-    python tools/make_reference.py inputs         # needs neuPrint access
-    python tools/make_reference.py full-mapping   # needs neuPrint access
-    python tools/make_reference.py expected       # offline, from the inputs
+    python tools/make_reference.py inputs     # needs neuPrint access
+    python tools/make_reference.py expected   # offline, from the inputs
 
-The last two were run with the code of the `pre-rework` tag plus one fix: names of neuron
-groups no longer depend on the session, as the mapping of about 20 neurons did before. Do not
-run them with newer code, as the tests would then compare that code with itself.
+`expected` was run with the code of the `pre-rework` tag plus one fix: names of neuron groups
+no longer depend on the session, as the mapping of about 20 neurons did before. Do not run it
+with newer code, as the tests would then compare that code with itself.
 
-Inputs are public data: hemibrain v1.2.1 and male CNS v1.0.
+Inputs are public data: all annotations of hemibrain v1.2.1 and male CNS v1.0, and the edges of
+a few types.
 """
 
 import sys
@@ -16,17 +16,15 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 import cocoa as cc
 
-from cocoa.cluster_utils import extract_homogeneous_clusters
 from cocoa.datasets.ds_utils import _split_compound
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 import old_code  # noqa: E402
 
-from reference_data import MAX_DIST, RULES, save  # noqa: E402
+from reference_data import save  # noqa: E402
 
 # Hemibrain types to start from. They cover the different ways in which labels match.
 TYPES = {
@@ -57,11 +55,9 @@ def make_inputs():
         edges = ds.add_neurons(ann.bodyId[query].values).compile().edges_
         edges = edges.sort_values(["pre", "post"]).astype({"weight": np.int32})
 
-        # Only neurons that occur in the edges, to keep the files small
-        ann = ann.assign(query=query)[ann.bodyId.isin(np.union1d(edges.pre, edges.post))]
         print(f"{name}: {len(ds):,} neurons, {len(edges):,} edges, {len(ann):,} annotated")
         save(edges, f"{name}_edges")
-        save(ann.sort_values("bodyId"), f"{name}_annotations")
+        save(ann.assign(query=query).sort_values("bodyId"), f"{name}_annotations")
 
 
 def make_expected():
@@ -72,24 +68,10 @@ def make_expected():
     for name, table in tables.items():
         save(table, f"expected_{name}")
 
-    clusters = {
-        name: extract_homogeneous_clusters(
-            tables["linkage"].values, tables["neurons"].dataset.values, eval_func=rule, max_dist=MAX_DIST
-        )
-        for name, rule in RULES.items()
-    }
-    save(pd.DataFrame(clusters), "expected_clusters")
-    print({k: len(v) for k, v in tables.items()}, {k: len(set(v)) for k, v in clusters.items()})
-
-
-def make_full_mapping():
-    """Mapping between the complete datasets."""
-    save(old_code.mapping(old_code.live_datasets()), "expected_full_mapping")
+    clusters = old_code.clusters(tables["linkage"], tables["neurons"].dataset)
+    save(clusters, "expected_clusters")
+    print({k: len(v) for k, v in tables.items()}, clusters.nunique().to_dict())
 
 
 if __name__ == "__main__":
-    {
-        "inputs": make_inputs,
-        "expected": make_expected,
-        "full-mapping": make_full_mapping,
-    }[sys.argv[1]]()
+    {"inputs": make_inputs, "expected": make_expected}[sys.argv[1]]()

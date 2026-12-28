@@ -10,8 +10,10 @@ import pandas as pd
 
 import cocoa as cc
 
+from cocoa.cluster_utils import extract_homogeneous_clusters
+from cocoa.composition import EqualBalance, ProportionalBalance
 from cocoa.datasets import ds_utils, hemibrain, malecns
-from reference_data import read
+from reference_data import MAX_DIST, read
 
 # Names of the old dataset classes, which are part of the keys in mappings
 NAMES = {"Hemibrain": "hemibrain", "MaleCNS": "malecns"}
@@ -30,25 +32,19 @@ def offline_datasets():
         # A copy, because the old code changes these tables in place
         return lambda *args, **kwargs: ann[name].drop(columns="query")
 
-    replaced = [
-        patch.object(module, function, recorded(name))
-        for name, function, own in (
-            ("hemibrain", "_get_hemibrain_meta", hemibrain),
-            ("malecns", "_get_mcns_meta", malecns),
-        )
-        for module in (ds_utils, own)
-    ]
-    replaced += [patch.object(cls, "neuprint_client", None) for cls in (cc.Hemibrain, cc.MaleCNS)]
-
-    _clear_caches()
-    for p in replaced:
-        p.start()
-    try:
-        yield tuple(_dataset(cls, ann) for cls in (cc.Hemibrain, cc.MaleCNS))
-    finally:
-        for p in replaced:
-            p.stop()
+    hb, mcns = recorded("hemibrain"), recorded("malecns")
+    with (
+        patch.multiple(ds_utils, _get_hemibrain_meta=hb, _get_mcns_meta=mcns),
+        patch.object(hemibrain, "_get_hemibrain_meta", hb),
+        patch.object(malecns, "_get_mcns_meta", mcns),
+        patch.object(cc.Hemibrain, "neuprint_client", None),
+        patch.object(cc.MaleCNS, "neuprint_client", None),
+    ):
         _clear_caches()
+        try:
+            yield _dataset(cc.Hemibrain, ann), _dataset(cc.MaleCNS, ann)
+        finally:
+            _clear_caches()
 
 
 def _dataset(cls, ann):
@@ -94,3 +90,16 @@ def align(datasets):
     features = features[features > 0].sort_index().reset_index()
     linkage = pd.DataFrame(cl.get_linkage("ward"), columns=["a", "b", "height", "size"])
     return {"neurons": neurons, "features": features, "linkage": linkage}
+
+
+def clusters(linkage, datasets):
+    """Clusters for a dendrogram, with one column for each balance rule."""
+    rules = {"equal": EqualBalance(), "proportional": ProportionalBalance()}
+    return pd.DataFrame(
+        {
+            name: extract_homogeneous_clusters(
+                linkage.values, datasets.values, eval_func=rule, max_dist=MAX_DIST
+            )
+            for name, rule in rules.items()
+        }
+    )

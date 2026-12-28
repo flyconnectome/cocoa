@@ -41,7 +41,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-knn = ["pynndescent"]
 graph = ["scikit-network"]
 dev = ["cocoa[graph]", "pytest>=8.0", "ruff>=0.15"]
 
@@ -59,8 +58,6 @@ include = ["cocoa/**/*.py", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["network: needs a network connection and logins (run with '-m network')"]
-addopts = "-m 'not network'"
 
 [tool.ruff]
 extend-exclude = ["*.ipynb"]

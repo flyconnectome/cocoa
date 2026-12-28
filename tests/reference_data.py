@@ -8,15 +8,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from cocoa.composition import EqualBalance, ProportionalBalance
-
 FOLDER = Path(__file__).resolve().parent / "reference"
 
-# Settings of the recorded clusters. Everything above MAX_DIST in the dendrogram is split.
-# Without it, types that hemibrain covers only in part (LC24 to LC26) stop the splitting at
-# the very top.
+# Everything above this height in the dendrogram is split for the recorded clusters. Without
+# it, types that hemibrain covers only in part (LC24 to LC26) stop the splitting at the very top.
 MAX_DIST = 3
-RULES = {"equal": EqualBalance(), "proportional": ProportionalBalance()}
 
 
 def read(name):

@@ -6,8 +6,7 @@ from pandas.testing import assert_frame_equal
 
 import old_code as code
 
-from cocoa.cluster_utils import extract_homogeneous_clusters
-from reference_data import MAX_DIST, RULES, read
+from reference_data import read
 
 
 @pytest.fixture(scope="module")
@@ -39,16 +38,11 @@ def test_dendrogram(aligned):
     )
 
 
-@pytest.mark.parametrize("rule", RULES)
-def test_clusters(rule):
+def test_clusters():
     """Cuts the recorded dendrogram, so this does not depend on how dendrograms are made."""
-    found = extract_homogeneous_clusters(
-        read("expected_linkage").values,
-        read("expected_neurons").dataset.values,
-        eval_func=RULES[rule],
-        max_dist=MAX_DIST,
-    )
-    # The numbers of clusters are arbitrary, so compare which neurons are together
-    pairs = pd.DataFrame({"found": found, "expected": read("expected_clusters")[rule]})
-    pairs = pairs.drop_duplicates()
-    assert pairs.found.is_unique and pairs.expected.is_unique
+    found = code.clusters(read("expected_linkage"), read("expected_neurons").dataset)
+    expected = read("expected_clusters")
+    for rule in expected:
+        # The numbers of clusters are arbitrary, so compare which neurons are together
+        pairs = pd.DataFrame({"found": found[rule], "expected": expected[rule]}).drop_duplicates()
+        assert pairs.found.is_unique and pairs.expected.is_unique, rule
