@@ -261,6 +261,17 @@ What was learned:
 - [x] Complete the documentation.
 - [ ] Release 1.0 on GitHub and PyPI.
 
+What was learned:
+
+- BANC has the names of matching types in four other datasets. Using them, and not only its own types,
+  gives a shared label to 93% instead of 81% of the neurons matched with MANC, and to 96% instead of 91%
+  of those matched with FlyWire. The label is the same for 98 to 99% of these pairs.
+- A few neurons with contradictory names tied up to 61% of the neurons of the male CNS, MANC and BANC
+  together under labels with more than ten types. Ignoring names that do not fit the type of a neuron
+  (`min_share`) brings this down to 0.6%. In the reference data, it changes one of 53,641 neurons.
+- A shared label needs neurons of *all* datasets. FlyWire, the male CNS and BANC together therefore lose
+  the nerve cord. Whether labels that only some datasets can have should count is open.
+
 ### 6. Return of the parked parts
 
 - [ ] Comparison functions: edge weights between datasets, fraction of edges found,
