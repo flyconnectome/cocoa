@@ -219,9 +219,11 @@ General improvements only:
 - [x] Fix: large CAVE queries can be cut short without notice. Split and check them, as cocoa does.
 - [x] Fix: paging through CAVE tables by offset can repeat or miss rows. Page by ID.
 - [x] Check and fix: Clio passes `dataset=` where filters are expected.
-- [ ] Add: official edge files per release (download, cache, standard columns).
+- [x] Add: official edge files per release (download, cache, standard columns).
 - [ ] Add: neuropil completeness (for the noise models).
-- [ ] Add: published hemibrain annotations from GitHub, and Clio for MANC.
+- [x] Add: published hemibrain annotations from GitHub.
+- [x] FlyWire counts the newer ("Princeton") synapses on both backends, like Codex.
+- [ ] Add: Clio for MANC.
 
 The fixes are in [connecto #1](https://github.com/schlegelp/connecto/pull/1). BANC is read
 from CAVE until neuPrint has it, and FANC cannot be read at the moment, as its CAVE server
