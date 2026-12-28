@@ -69,7 +69,8 @@ class Neurons:
         self.rois, self.by_roi = rois, by_roi
         self._edges, self._labels = edges, labels
         self.recipe = _recipe(labels, self.dataset)
-        if annotations is not None:
+        self._given = annotations is not None
+        if self._given:
             self.annotations = with_ids(annotations, f"annotations of {self.dataset}")
         self.ids = self._find(neurons)
 
@@ -80,7 +81,7 @@ class Neurons:
         return f"<Neurons {self.name!r}: {len(self):,} of {self.dataset}>"
 
     def _find(self, neurons) -> np.ndarray:
-        if neurons is None and "annotations" in vars(self):  # the user's
+        if neurons is None and self._given:
             ids = self.annotations["id"]
         elif self.source is not None and not _are_ids(neurons):
             ids = self.source.ids(neurons)
@@ -105,16 +106,23 @@ class Neurons:
                 f"There are no annotations for {self.dataset!r}. Pass `annotations=`, or a "
                 "dataset of connecto."
             )
-        fields = None
-        by_name = isinstance(self._labels, (str, list, tuple))  # means the column as connecto has it
-        if self.recipe and not by_name and any("type" in names for names in self.recipe.names):
-            # connecto fills gaps in it from other columns, which are labels of their own here
-            fields = {"type": ("type",)}
-        return self.source.annotations.get(fields=fields, verbose=False)
+        return self.source.annotations.get(verbose=False)
+
+    @cached_property
+    def _columns(self) -> pd.DataFrame:
+        """Annotations to make labels of, with the original `type`.
+
+        connecto fills gaps in it from other columns, which are labels of their own in recipes. Those
+        who ask for a column by its name mean the one that they see, though.
+        """
+        by_name = isinstance(self._labels, (str, list, tuple))
+        if self._given or by_name or not any("type" in names for names in self.recipe.names):
+            return self.annotations
+        return self.source.annotations.get(fields={"type": ("type",)}, verbose=False)
 
     @property
     def has_annotations(self) -> bool:
-        return self.source is not None or "annotations" in vars(self)
+        return self.source is not None or self._given
 
     @property
     def meshes(self) -> str | None:
@@ -126,7 +134,7 @@ class Neurons:
         """Whether anything says what the labels are."""
         if self.recipe is None:
             return self._labels is not None
-        return self.has_annotations and bool(self.recipe.find(self.annotations))
+        return self.has_annotations and bool(self.recipe.find(self._columns))
 
     @cached_property
     def labels(self) -> pd.DataFrame:
@@ -138,14 +146,14 @@ class Neurons:
             )
         if self.recipe is None:
             return as_labels(self._labels, self.dataset)
-        missing = self.recipe.vocabularies.keys() - self.recipe.find(self.annotations).keys() - self.recipe.optional
+        missing = self.recipe.vocabularies.keys() - self.recipe.find(self._columns).keys() - self.recipe.optional
         if missing:
             message = f"The annotations of {self.dataset} have no {', '.join(sorted(missing))}"
             if self._labels is not None:
-                there = ", ".join(map(str, self.annotations.columns))
+                there = ", ".join(map(str, self._columns.columns))
                 raise ValueError(f"{message}. There are: {there}.")
             warnings.warn(f"{message}, so fewer labels will match.", stacklevel=3)
-        return make_labels(self.annotations, self.recipe, self.dataset)
+        return make_labels(self._columns, self.recipe, self.dataset)
 
     @cached_property
     def edges(self) -> pd.DataFrame:

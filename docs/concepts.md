@@ -44,8 +44,9 @@ Leave out labels that are much broader than a type, such as classes. They tie ma
 which takes long to separate again.
 
 A single mistake can have the same effect. If one of 1,400 neurons of type KCg-m is called KCab in
-another dataset, all of both types are connected. Names that hardly any other neurons of the same type
-have are therefore ignored (`min_share`). This matters most for datasets that are still being annotated,
+another dataset, all of both types are connected. A name from another dataset is therefore ignored if
+it is rare for a type *and* that type is rare among all neurons with this name. If the name clearly
+belongs to another type, the second is enough. "Rare" is less than 5%, or `min_share`. This matters most for datasets that are still being annotated,
 such as BANC. If a shared label still combines more than 20 types of a dataset, you get a warning.
 
 Neurons that are left without a counterpart have no shared label. They can still be compared, by

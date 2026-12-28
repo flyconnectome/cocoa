@@ -238,8 +238,27 @@ def test_names_that_do_not_fit_the_type_are_ignored():
     # The result is the same as if it was not there, and does not depend on the order of rows
     clean = mapped(table[(table.id != 0) | (table.label != "B")])
     assert mapped(table) == clean == mapped(table.sample(frac=1, random_state=0))
-    wrong = GraphMapper()._contradicts(table.assign(plain=table.label))
+    wrong = GraphMapper()._contradicts(table)
     assert table[wrong].to_numpy().tolist() == [["x", 0, "B", "column1", "z"]]
+
+
+def test_names_that_do_not_fit_are_also_ignored_with_one_dataset():
+    """The label with the fewest neurons wins there, which can be the wrong one."""
+    table = labels(x={i: ["A", "B"] if i == 0 else ["A"] if i < 100 else ["B", "B"] for i in range(150)})
+    table.loc[table.source == "column1", "vocabulary"] = "z"
+    assert mapped(table)["x0"] == "A"
+    assert mapped(table, min_share=0)["x0"] == "B"
+
+
+def test_two_datasets_of_one_brain_have_the_same_names():
+    """The own types of this one counted as names from elsewhere."""
+    table = labels(**{"flywire-production": {i: ["A", "A"] if i < 100 else ["B", "B"] for i in range(200)} | {0: ["A", "B"]}})
+    table["vocabulary"] = table.source.map({"column0": "flywire", "column1": "hemibrain"})
+    assert table[GraphMapper()._contradicts(table)].id.tolist() == [0]
+    ann = pd.DataFrame({"id": [1], "cell_type": "A", "hemibrain_type": "B"})
+    edges = pd.DataFrame({"pre": [1], "post": 1 + 1, "weight": 1})
+    p = cc.align(cc.Neurons("flywire-production", annotations=ann, edges=edges), verbose=False)
+    assert "label_hemibrain" in p.neurons and "label_flywire" not in p.neurons
 
 
 def test_names_shared_by_several_types_are_kept():
@@ -247,7 +266,7 @@ def test_names_shared_by_several_types_are_kept():
     fine = ["A1"] * 40 + ["A2"] * 40 + ["A3"] * 2
     table = labels(x={i: [t, "A"] for i, t in enumerate(fine)})
     table.loc[table.source == "column1", "vocabulary"] = "z"
-    assert not GraphMapper()._contradicts(table.assign(plain=table.label)).any()
+    assert not GraphMapper()._contradicts(table).any()
 
 
 def test_what_ignoring_wrong_names_changes(both):
@@ -308,7 +327,7 @@ def test_exact_names_of_columns_come_first():
 
 def test_coarse_parts_of_compound_labels():
     ann = pd.DataFrame({"id": [1, 2], "type": ["KC,PS009", "PS008,PS009"]})
-    found = cc.make_labels(ann, cc.Recipe({"type": "x"}, too_coarse=frozenset(["KC"])), "x")
+    found = cc.make_labels(ann, cc.Recipe({"type": "x"}, exclude=frozenset(["KC"])), "x")
     assert found.label.tolist() == ["PS008,PS009"]
 
 
@@ -395,7 +414,7 @@ class FakeDataset:
     def ids(self, x):
         return np.array([1, 2])
 
-    def get(self, *, fields, verbose):
+    def get(self, *, fields=None, verbose):
         self.asked.append(fields)
         return pd.DataFrame({"id": [1, 2, 3], "type": ["T1", "T2", "T3"]})
 
@@ -424,11 +443,13 @@ def test_neurons_from_connecto():
 def test_where_types_come_from(columns, fields):
     """Recipes need the original column, and users expect what connecto shows them."""
     ds = FakeDataset()
-    ds.get = lambda **kwargs: ds.asked.append(kwargs["fields"]) or pd.DataFrame(
+    ds.get = lambda **kwargs: ds.asked.append(kwargs.get("fields")) or pd.DataFrame(
         {"id": [1], "type": ["T"], "name": ["N"]}
     )
     assert set(cc.Neurons(ds, [1], labels=columns).labels.label) == {"T", "N"}
     assert ds.asked == [fields]
+    n = cc.Neurons(ds, [1], labels=columns)
+    assert len(n.annotations) and ds.asked[-1] is None  # these are always as in connecto
 
 
 @pytest.mark.parametrize("partners, warned", [("all", 1), ("traced neurons", 0)])
@@ -697,11 +718,11 @@ def test_groups_of_aedes_have_ids_of_their_own():
 
 @pytest.mark.network
 @pytest.mark.parametrize("dataset, source", [
-    ("Hemibrain", None), ("MaleCNS", None), ("MANC", None), ("BANC", None),
-    ("FlyWire", "neuprint"), ("FlyWire", "public"),
+    *((name, "auto") for name in ("hemibrain", "malecns", "manc", "banc")),
+    ("flywire", "neuprint"), ("flywire", "public"),
 ])
 def test_recipes_fit_the_servers(dataset, source):
-    ds = getattr(co, dataset)(**({"annotations": source} if source else {}))
+    ds = co.get_dataset(dataset, annotations=source)
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*so fewer labels will match")
         found = cc.Neurons(ds, ds.spec.example_ids).labels

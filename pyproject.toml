@@ -63,6 +63,3 @@ ignore = [
     "E501", # line length
     "B905", # zip(strict=): ours always have the same length
 ]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["E402"]

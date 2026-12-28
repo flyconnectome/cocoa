@@ -9,7 +9,7 @@ from scipy.sparse import vstack
 
 from .edges import count_partners
 from .features import by_direction
-from .labels import as_labels
+from .labels import are_own, as_labels
 from .mapping import GraphMapper
 from .neurons import Neurons
 from .project import Project
@@ -101,9 +101,8 @@ def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
         labels = neurons.labels[neurons.labels.id.isin(neurons.ids)]
         table["label"] = _of(table.id, labels).label
         # What others call it, which helps to judge the results
-        for vocabulary, own in labels.groupby("vocabulary"):
-            if vocabulary != neurons.dataset:
-                table[f"label_{vocabulary}"] = _of(table.id, own).label
+        for vocabulary, names in labels[~are_own(labels)].groupby("vocabulary"):
+            table[f"label_{vocabulary}"] = _of(table.id, names).label
     if neurons.has_annotations:
         try:
             known = _of(table.id, neurons.annotations)

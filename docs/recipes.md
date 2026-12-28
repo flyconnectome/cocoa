@@ -1,4 +1,4 @@
-# Recipes
+# Examples
 
 The whole interface in short examples. They assume
 

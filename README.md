@@ -44,7 +44,7 @@ dataset.
 - [Getting started](https://flyconnectome.github.io/cocoa/)
 - [Concepts](https://flyconnectome.github.io/cocoa/concepts/): how neurons are matched and clusters found
 - [Datasets](https://flyconnectome.github.io/cocoa/datasets/)
-- [Recipes](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
+- [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)
 
 Notebooks with results are in [examples/](examples/):

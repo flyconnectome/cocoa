@@ -34,7 +34,7 @@ computation (`knnect`, the new Rust library).
 ## Interface
 
 Neurons are chosen from datasets, aligned into a `Project`, and every further step stores a named
-result in it. [Recipes](recipes.md) shows all of it.
+result in it. [Examples](recipes.md) shows all of it.
 
 Rules:
 
@@ -253,12 +253,12 @@ What was learned:
 
 ### 5. The other datasets, and removal of the old code
 
-- [ ] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`. Columns need alternative
+- [x] Recipes for FlyWire, MANC, BANC, Aedes. fish2 through `labels=`. Columns need alternative
   names, as each source of annotations has its own: FlyWire's types are in `type` on neuPrint and
   in `cell_type` on GitHub.
-- [ ] Remove the old modules and requirements (fafbseg, scikit-network, umap-learn, ...).
-- [ ] Rewrite the example notebooks. BANC is the example of an alignment in progress.
-- [ ] Complete the documentation.
+- [x] Remove the old modules and requirements (fafbseg, scikit-network, umap-learn, ...).
+- [x] Rewrite the example notebooks. BANC is the example of an alignment in progress.
+- [x] Complete the documentation.
 - [ ] Release 1.0 on GitHub and PyPI.
 
 ### 6. Return of the parked parts
@@ -282,9 +282,9 @@ and `requirements.txt`, `uv`, `ruff`, `pytest`, Zensical, and two GitHub workflo
 
 **Documentation**, at `flyconnectome.github.io/cocoa`
 
-- Four pages: getting started, concepts (labels, alignment, balance rules), recipes, and
-  the reference, which is made from the docstrings.
-- The recipes page covers the whole interface compactly, so that it can be handed to an LLM.
+- Pages: getting started, concepts (labels, alignment, balance rules), datasets, examples,
+  coming from version 0.3, and the reference, which is made from the docstrings.
+- The examples page covers the whole interface compactly, so that it can be handed to an LLM.
 - Built on pull requests, published from `main`. Broken links fail the build.
 - GitHub Pages has to be switched on for the repository once.
 

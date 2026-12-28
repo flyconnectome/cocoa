@@ -9,7 +9,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-from .labels import split
+from .labels import are_own, split
 
 __all__ = ["GraphMapper"]
 
@@ -38,9 +38,10 @@ class GraphMapper:
         keep: Labels to use even if not all datasets have them.
         names: What to call neurons that belong together: "first" uses the simplest of their
             labels, and "all" lists all of them, separated by semicolons.
-        min_share: Ignore the name that a neuron has in another dataset if fewer neurons of its type
-            share it, and most neurons with this name are of another type. These are mistakes in
-            most cases, and a single one can tie two large types together. 0 to use all names.
+        min_share: Ignore a name from another dataset if it does not fit the type of a neuron: less
+            than this share of the neurons with this name have this type, and the name is just as
+            rare within the type or mostly belongs to another one. These are mistakes in most
+            cases, and a single one can tie two large types together. 0 to use all names.
         prefer_groups: With a single dataset, treat groups like any other label. They approximate
             types within the dataset, and are usually finer than those. By default, they are only
             used for neurons without a type.
@@ -83,7 +84,6 @@ class GraphMapper:
         if n_datasets < 2:
             return self._most_specific(labels)
 
-        labels = labels[~self._contradicts(labels)]
         neurons, whole = self._graph(labels)
         shared = []
         for connected in _pieces(whole, n_datasets):
@@ -111,7 +111,6 @@ class GraphMapper:
         """
         around = _as_list(around)
         labels = self._prepare(labels)
-        labels = labels[~self._contradicts(labels)]
         neurons, G = self._graph(labels)
         prefixes = {"", *labels.prefix}  # or as in the results of `map`
         found = {label: [p + label for p in prefixes if p + label in G] for label in around}
@@ -126,35 +125,29 @@ class GraphMapper:
         return G
 
     def _prepare(self, labels):
-        """Without excluded labels, and with the vocabulary in front if only that may match."""
+        """Without labels to ignore, and with the vocabulary in front if only that may match."""
         labels = labels[~labels.label.isin(self.exclude)]
         prefix = (labels.vocabulary.astype(str) + ":").where(labels.vocabulary.notna(), "")
         labels = labels.assign(plain=labels.label, prefix=prefix if self.strict else "")
         labels["label"] = labels.prefix + labels.plain
-        return labels
+        return labels[~self._contradicts(labels)]
 
     def _contradicts(self, labels) -> np.ndarray:
         """Which names from other datasets do not fit the type of a neuron. See `min_share`."""
-        own = self._own_types(labels)
-        n_type = own.groupby(["dataset", "type"], as_index=False).size()
+        rows = labels.assign(row=np.arange(len(labels)), own=are_own(labels)).merge(self._own_types(labels))
 
-        foreign = labels[labels.vocabulary.notna() & (labels.vocabulary != labels.dataset)].drop_duplicates(["dataset", "id", "vocabulary", "label"])
-        name = ["dataset", "vocabulary", "label"]
-        n = foreign.merge(own).groupby([*name, "type"], as_index=False).size()
-        n = n.merge(n_type, on=["dataset", "type"], suffixes=("", "_type"))
-        by_name = n.groupby(name)["size"]
-        # Rare among those with this name, and also among those of this type, or if the name
-        # clearly belongs to another type
-        n["wrong"] = (n["size"] < self.min_share * by_name.transform("sum")) & (
-            (n["size"] < self.min_share * n.size_type) | (by_name.transform("max") > by_name.transform("sum") / 2)
-        )
-        wrong = n.loc[n.wrong, [*name, "type"]].merge(own)[["dataset", "id", "vocabulary", "label"]]
-        keys = ["dataset", "id", "vocabulary", "label"]
-        return pd.MultiIndex.from_frame(labels[keys]).isin(pd.MultiIndex.from_frame(wrong[keys]))
+        def neurons(*columns):
+            return rows.groupby(["dataset", *columns]).id.transform("nunique")
+
+        n, of_type = neurons("vocabulary", "label", "type"), neurons("type")
+        of_name = neurons("vocabulary", "label")
+        most = n.groupby([rows.dataset, rows.vocabulary, rows.label]).transform("max")
+        wrong = (n < self.min_share * of_name) & ((n < self.min_share * of_type) | (most > of_name / 2))
+        return np.isin(np.arange(len(labels)), rows.row[wrong & ~rows.own])
 
     def _own_types(self, labels) -> pd.DataFrame:
         """What neurons are called in their own dataset, in the column `type`."""
-        return self._most_specific(labels[labels.vocabulary == labels.dataset]).rename(columns={"label": "type"})
+        return self._most_specific(labels[are_own(labels)]).rename(columns={"label": "type"})
 
     def _warn_of_clumps(self, mapping, labels):
         """Mistakes in labels can tie types together that have nothing in common."""

@@ -13,14 +13,15 @@ used. For these, cocoa also knows which annotations are labels:
 | `co.Aedes()` | types, names in FlyWire, and groups. For members of the project only | no |
 
 Very broad labels, such as "KC", and placeholders, such as "TBD" or "SNxxxx", are ignored. So are
-guesses that nobody has checked, which start with "auto:" in some tables for BANC.
+guesses that nobody has checked, which start with "auto:" in one of the tables for BANC.
 
 `cc.RECIPES` has all of this as data. To change it:
 
 ```python
 from dataclasses import replace
 
-recipe = replace(cc.RECIPES["flywire"], too_coarse=frozenset(["mAL", "KCab"]))
+recipe = cc.RECIPES["flywire"]
+recipe = replace(recipe, exclude=recipe.exclude | {"KCab"})
 fw = cc.Neurons(co.FlyWire(), "/KC.*", labels=recipe)
 ```
 
@@ -32,7 +33,7 @@ Say which columns of the annotations are labels:
 fish = cc.Neurons(co.Fish2(), "/MF_.*", labels="type")
 ```
 
-Or bring everything yourself. See [Recipes](recipes.md).
+Or bring everything yourself. See [Examples](recipes.md).
 
 ## Sources of annotations
 
