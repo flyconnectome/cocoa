@@ -16,7 +16,10 @@ from .ds_utils import (
     _add_types,
     _get_clio_client,
     _parse_neuprint_roi,
-    _find_column
+    _find_column,
+    _group_instance_labels,
+    _add_compound_edges,
+    _combine_directions,
 )
 from ..utils import collapse_neuron_nodes
 
@@ -332,6 +335,13 @@ class MaleVNC(JaneliaDataSet):
                 raise ValueError("No neurons in dataset")
             ann = ann[ann.bodyId.isin(self.neurons)].copy()
 
+        # Turn groups (body IDs) and numeric instances into labels - same as `get_labels`
+        groups, instances = _group_instance_labels(ann, prefix="manc")
+        if "group" in ann.columns:
+            ann["group"] = ann.bodyId.map(groups)
+        if "instance" in ann.columns:
+            ann["instance"] = ann.bodyId.map(instances)
+
         # Initialise graph
         G = nx.DiGraph()
 
@@ -367,17 +377,7 @@ class MaleVNC(JaneliaDataSet):
                 )  # ignore e.g. "DVMn 3a, b"
             ][col].values
 
-            for c, count in zip(*np.unique(comp, return_counts=True)):
-                # We have to avoid splitting e.g. "DVMn 3a, b" into "DVMn 3a" and "b"
-                # If any of the split labels is just a single letter, we'll skip it
-                if any(
-                    len(s.strip()) == 1 for s in c.split(",")
-                ):
-                    continue
-
-                for c2 in c.split(","):
-                    G.add_edge(c.strip(), c2.strip(), weight=count)
-                    nx.set_edge_attributes(G, {(c.strip(), c2.strip()): {col: True}})
+            _add_compound_edges(G, comp, col, strict)
 
         # For known antonyms (i.e. labels that are the same in another dataset but do not indicate matches)
         # we will use the node properties to indicate which datasets it must not be matched against.
@@ -409,7 +409,10 @@ class MaleVNC(JaneliaDataSet):
                     source=self.meta_source,
                 )
 
-        # Fetch hemibrain vectors
+        sides = _get_manc_sides(source=self.meta_source) if self.use_sides else None
+
+        # Fetch connectivity vectors
+        us = ds = None
         if self.upstream:
             # print("Fetching upstream connectivity... ", end="", flush=True)
             if isinstance(self.cn_object, pd.DataFrame):
@@ -439,10 +442,8 @@ class MaleVNC(JaneliaDataSet):
                     us,
                     types=types,
                     col="pre",
-                    sides=None
-                    if not self.use_sides
-                    else _get_manc_sides(source=self.meta_source),
-                    sides_rel=True if self.use_sides == "relative" else False,
+                    sides=sides,
+                    sides_rel=self.use_sides == "relative",
                 )
             # print("Done!")
 
@@ -475,18 +476,12 @@ class MaleVNC(JaneliaDataSet):
                     ds,
                     types=types,
                     col="post",
-                    sides=None if not self.use_sides else _get_manc_meta(),
-                    sides_rel=True if self.use_sides == "relative" else False,
+                    sides=sides,
+                    sides_rel=self.use_sides == "relative",
                 )
 
-        if self.upstream and self.downstream:
-            self.edges_ = pd.concat((us, ds), axis=0).drop_duplicates()
-        elif self.upstream:
-            self.edges_ = us
-        elif self.downstream:
-            self.edges_ = ds
-        else:
-            raise ValueError("`upstream` and `downstream` must not both be False")
+        # N.B. untyped edges are already unique - only types need aggregating
+        self.edges_ = _combine_directions(us, ds, aggregate=self.use_types)
 
         if collapse_types:
             # Make sure to keep "roi" if it still exits

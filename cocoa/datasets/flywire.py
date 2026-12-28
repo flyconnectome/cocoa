@@ -20,6 +20,7 @@ from .ds_utils import (
     _get_fw_sides,
     _is_int,
     _find_column,
+    _add_compound_edges,
 )
 from ..utils import collapse_neuron_nodes
 
@@ -258,6 +259,8 @@ class FlyWire(DataSet):
         x.exclude_queries = self.exclude_queries
         x.meta_source = self.meta_source
         x.materialization = self.materialization
+        x.filtered = self.filtered
+        x.min_score = self.min_score
 
         return x
 
@@ -491,15 +494,7 @@ class FlyWire(DataSet):
                 & ~this[col].str.startswith("CB.", na=False)  # ignore e.g. "CB.FB3,4A9"
             ][col].values
 
-            for c, count in zip(*np.unique(comp, return_counts=True)):
-                # We have to avoid splitting e.g. "P1_17a,b" in "P1_17a" and "b"
-                # If any of the split labels is just a single letter, we'll skip it
-                if any(len(s.strip()) == 1 for s in c.split(",")):
-                    continue
-
-                for c2 in c.split(","):
-                    G.add_edge(c.strip(), c2.strip(), weight=count)
-                    nx.set_edge_attributes(G, {(c.strip(), c2.strip()): {col: True}})
+            _add_compound_edges(G, comp, col, strict)
 
         # For known antonyms (i.e. labels that are the same in another dataset but do not indicate matches)
         # we will use the node properties to indicate which datasets it must not be matched against.

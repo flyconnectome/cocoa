@@ -13,6 +13,7 @@ from .ds_utils import (
     _is_int,
     _find_column,
     _add_types,
+    _add_compound_edges,
     _get_cave_client,
     _morphology_to_connectivity_types,
     _check_cave_truncation,
@@ -402,15 +403,7 @@ class CaveDataset(DataSet, ABC):
                 )  # ignore e.g. "(M_adPNm4,M_adPNm5)b"
             ][col].values
 
-            for c, count in zip(*np.unique(comp, return_counts=True)):
-                # We have to avoid splitting e.g. "P1_17a,b" in "P1_17a" and "b"
-                # If any of the split labels is just a single letter, we'll skip it
-                if any(len(s.strip()) == 1 for s in c.split(",")):
-                    continue
-
-                for c2 in c.split(","):
-                    G.add_edge(c.strip(), c2.strip(), weight=count)
-                    nx.set_edge_attributes(G, {(c.strip(), c2.strip()): {col: True}})
+            _add_compound_edges(G, comp, col, strict)
 
         if collapse_neurons:
             G = collapse_neuron_nodes(G)
@@ -447,8 +440,8 @@ class CaveDataset(DataSet, ABC):
         cols = ["pre", "post", "roi"] if by_roi else ["pre", "post"]
         return cn[filt].groupby(cols, as_index=False).weight.sum()
 
-    def _apply_types(self, edges):
-        """Replace pre/post IDs in `edges` with their types (and sides)."""
+    def _apply_types(self, edges, col=("pre", "post")):
+        """Replace IDs in `edges[col]` with their types (and sides)."""
         # Expanding morphology into connectivity types is expensive -> cache it
         if not hasattr(self, "_cn_types_dict"):
             types = self.get_labels(None)
@@ -458,7 +451,7 @@ class CaveDataset(DataSet, ABC):
         return _add_types(
             edges,
             types=self._cn_types_dict,
-            col=("pre", "post"),
+            col=col,
             sides=self.get_sides(None) if self.use_sides else None,
             sides_rel=self.use_sides == "relative",
         )
@@ -558,7 +551,8 @@ class CaveDataset(DataSet, ABC):
             # For grouping by type simply replace pre and post IDs with their
             # types and aggregate (N.B. `_get_edges` already aggregates by ID)
             if self.use_types:
-                e = self._apply_types(e)
+                # N.B. only the partners - the query neurons keep their IDs
+                e = self._apply_types(e, col=partner)
                 e = e.groupby(["pre", "post"], as_index=False).weight.sum()
             edges.append(e)
 
@@ -577,7 +571,9 @@ class CaveDataset(DataSet, ABC):
         return self
 
 
-def _fetch_synapses(source, target, client, materialization, batch_size=10):
+def _fetch_synapses(
+    source, target, client, materialization, batch_size=10, aggregate=False
+):
     """Helper function to fetch connectivity via the CAVE client.
 
     `materialization` must already be resolved (i.e. an integer or "live"),
@@ -586,6 +582,9 @@ def _fetch_synapses(source, target, client, materialization, batch_size=10):
     The CAVE server silently truncates queries that return too many rows. We
     therefore query in batches of `batch_size` neurons and split any batch
     that still gets truncated.
+
+    If `aggregate`, each batch is reduced to an edge list (pre, post, weight)
+    straight away instead of keeping all synapses in memory.
     """
     assert materialization == "live" or _is_int(materialization)
 
@@ -614,7 +613,10 @@ def _fetch_synapses(source, target, client, materialization, batch_size=10):
         )
 
     # Batch whichever side is given (the sources if both are)
-    ids = source if source is not None else target
+    if source is not None:
+        ids, run = source, lambda batch: query(batch, target)
+    else:
+        ids, run = target, lambda batch: query(None, batch)
     batches = [ids[i : i + batch_size] for i in range(0, len(ids), batch_size)]
 
     syn = []
@@ -623,11 +625,10 @@ def _fetch_synapses(source, target, client, materialization, batch_size=10):
         try:
             # N.B. only keep the result if it wasn't truncated
             with _check_cave_truncation():
-                if source is not None:
-                    res = query(batch, target)
-                else:
-                    res = query(None, batch)
-            syn.append(res)
+                res = run(batch)
+            # N.B. batches are disjoint on the batched side, so aggregating
+            # per batch gives the same result as aggregating at the end
+            syn.append(_synapses_to_edges(res) if aggregate else res)
         except CaveQueryTruncatedError:
             if len(batch) == 1:
                 raise CaveQueryTruncatedError(
@@ -636,15 +637,14 @@ def _fetch_synapses(source, target, client, materialization, batch_size=10):
             batches += [batch[: len(batch) // 2], batch[len(batch) // 2 :]]
 
     if not syn:
-        return pd.DataFrame(columns=["pre_pt_root_id", "post_pt_root_id"])
+        cols = ["pre", "post", "weight"] if aggregate else ["pre_pt_root_id", "post_pt_root_id"]
+        return pd.DataFrame(columns=cols)
 
     return pd.concat(syn, ignore_index=True)
 
 
-def _fetch_edges(source, target, client, materialization):
-    """Helper class to fetch edges."""
-    syn = _fetch_synapses(source, target, client, materialization)
-
+def _synapses_to_edges(syn):
+    """Aggregate a synapse table into an edge list."""
     return (
         syn.groupby(["pre_pt_root_id", "post_pt_root_id"], as_index=False)
         .size()
@@ -656,3 +656,8 @@ def _fetch_edges(source, target, client, materialization):
             }
         )
     )
+
+
+def _fetch_edges(source, target, client, materialization):
+    """Helper function to fetch edges (pre, post, weight)."""
+    return _fetch_synapses(source, target, client, materialization, aggregate=True)

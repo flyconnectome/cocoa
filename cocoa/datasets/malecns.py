@@ -20,6 +20,9 @@ from .ds_utils import (
     _find_column,
     MCNS_BAD_TYPES,
     NEUPRINT_MCNS_DATASET,
+    _add_compound_edges,
+    _combine_directions,
+    _group_instance_labels,
 )
 from ..utils import collapse_neuron_nodes
 
@@ -322,6 +325,7 @@ class MaleCNS(JaneliaDataSet):
             add_side=False,
             source=self.meta_source,
             backfill_types=self.backfill_types,
+            exclude_bad_types=self.exclude_bad_types,
         )
 
         if x is None:
@@ -437,51 +441,23 @@ class MaleCNS(JaneliaDataSet):
         if self.exclude_bad_types:
             ann.loc[ann.type.isin(MCNS_BAD_TYPES), "type"] = None
 
-        # Some clean-up
+        # Some clean-up: first drop any groups that exist only once unless they
+        # are for central neurons
         if "group" in ann.columns:
-            # First drop any groups that exist only once unless they are for central neurons
             grp_counts = ann[
                 ann.group.notnull() & (ann.somaSide != "C")
             ].group.value_counts()
             ann.loc[ann.group.isin(grp_counts[grp_counts == 1].index), "group"] = None
 
-            # `group` is a body ID of one of the neurons in that group (e.g. 10063)
-            # However, that identity neuron often doesn't have the group itself
-            # so we need to manually fix that
-            groups = (
-                ann[ann.group.notnull()]
-                .set_index("bodyId")["group"]
-                .astype(int)
-                .astype(str)
-                .to_dict()
-            )
-            # For each {bodyID: group} also add {group: group}
-            groups.update({int(v): v for v in groups.values()})
-
-            # Rename groups to "mcns_group_{group}"
-            groups = {k: f"mcns_group_{v}" for k, v in groups.items()}
-
+        # Turn groups (body IDs) and numeric instances into labels such as
+        # "mcns_group_{id}" - same as `get_labels` does when backfilling
+        groups, instances = _group_instance_labels(ann, prefix="mcns")
+        if "group" in ann.columns:
             ann["group"] = ann.bodyId.map(groups)
-
         if "instance" in ann.columns:
-            # Instance is a bit of a mixed bag: we can get things like
-            # `{bodyID}_L` or `({type})_L`, where the latter is a tentative type
-            # which we will ignore for now
+            ann["instance"] = ann.bodyId.map(instances)
 
-            # First get {ID}_L types
-            num_inst = ann.instance.str.extract("^([0-9]+)_[LRM]$")
-            num_inst.columns = ["instance"]
-            num_inst["bodyId"] = ann.bodyId.values
-            num_inst = num_inst[num_inst.instance.notnull()]
-            num_inst = num_inst.set_index("bodyId").instance.to_dict()
-            num_inst.update({v: v for v in num_inst.values()})
-
-            # Rename these ID instances to "mcns_instance_{ID}"
-            num_inst = {k: f"mcns_instance_{v}" for k, v in num_inst.items()}
-
-            ann["instance"] = ann.bodyId.map(num_inst)
-
-            # Now we need to drop any instances that exist only once unless they are for central neurons
+            # Drop any instances that exist only once unless they are for central neurons
             inst_counts = ann[
                 ann.instance.notnull() & (ann.somaSide != "C")
             ].instance.value_counts()
@@ -540,15 +516,7 @@ class MaleCNS(JaneliaDataSet):
                 & ~this[col].str.startswith("CB.", na=False)  # ignore e.g. "CB.FB3,4A9"
             ][col].values
 
-            for c, count in zip(*np.unique(comp, return_counts=True)):
-                # We have to avoid splitting e.g. "DVMn 3a, b" into "DVMn 3a" and "b"
-                # If any of the split labels is just a single letter, we'll skip it
-                if any(len(s.strip()) == 1 for s in c.split(",")):
-                    continue
-
-                for c2 in c.split(","):
-                    G.add_edge(c.strip(), c2.strip(), weight=count)
-                    nx.set_edge_attributes(G, {(c.strip(), c2.strip()): {col: True}})
+            _add_compound_edges(G, comp, col, strict)
 
         # For known antonyms (i.e. labels that are the same in another dataset but do not indicate matches)
         # we will use the node properties to indicate which datasets it must not be matched against.
@@ -578,9 +546,13 @@ class MaleCNS(JaneliaDataSet):
                     add_side=False,
                     backfill_types=self.backfill_types,
                     source=self.meta_source,
+                    exclude_bad_types=self.exclude_bad_types,
                 )
 
+        sides = _get_mcns_sides(source=self.meta_source) if self.use_sides else None
+
         # Fetch connectivity vectors
+        us = ds = None
         if self.upstream:
             # print("Fetching upstream connectivity... ", end="", flush=True)
             if isinstance(self.cn_object, pd.DataFrame):
@@ -610,10 +582,8 @@ class MaleCNS(JaneliaDataSet):
                     us,
                     types=types,
                     col="pre",
-                    sides=None
-                    if not self.use_sides
-                    else _get_mcns_sides(source=self.meta_source),
-                    sides_rel=True if self.use_sides == "relative" else False,
+                    sides=sides,
+                    sides_rel=self.use_sides == "relative",
                 )
             # print("Done!")
 
@@ -646,18 +616,12 @@ class MaleCNS(JaneliaDataSet):
                     ds,
                     types=types,
                     col="post",
-                    sides=None if not self.use_sides else _get_mcns_meta(),
-                    sides_rel=True if self.use_sides == "relative" else False,
+                    sides=sides,
+                    sides_rel=self.use_sides == "relative",
                 )
 
-        if self.upstream and self.downstream:
-            self.edges_ = pd.concat((us, ds), axis=0).drop_duplicates()
-        elif self.upstream:
-            self.edges_ = us
-        elif self.downstream:
-            self.edges_ = ds
-        else:
-            raise ValueError("`upstream` and `downstream` must not both be False")
+        # N.B. untyped edges are already unique - only types need aggregating
+        self.edges_ = _combine_directions(us, ds, aggregate=self.use_types)
 
         if collapse_types:
             # Make sure to keep "roi" if it still exits

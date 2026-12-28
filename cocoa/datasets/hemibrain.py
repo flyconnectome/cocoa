@@ -146,6 +146,7 @@ class Hemibrain(JaneliaDataSet):
         x.exclude_queries = self.exclude_queries
         x.meta_source = self.meta_source
         x.cn_object = self.cn_object
+        x.rois = self.rois
 
         return x
 

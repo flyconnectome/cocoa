@@ -18,6 +18,8 @@ from functools import lru_cache
 from contextlib import contextmanager
 
 CACHE_DIR = "~/.cocoa/cache/"
+# Side annotations for neurons on the midline
+MIDLINE_SIDES = ("center", "C", "M")
 FLYWIRE_ANNOT_URL = "https://github.com/flyconnectome/flywire_annotations/raw/main/supplemental_files/Supplemental_file1_neuron_annotations.tsv"
 HEMIBRAIN_ANNOT_URL = "https://github.com/flyconnectome/flywire_annotations/raw/main/supplemental_files/Supplemental_file5_hemibrain_meta.csv"
 ANNOT_REPO_URL = "https://api.github.com/repos/flyconnectome/flywire_annotations"
@@ -199,16 +201,10 @@ def download_cache_cave_table(
         meta["last_modified"].encode("utf-8")
     ).hexdigest()[:10]
 
-    cache_name = f"{table}_{materialization}_{last_modified_hash}.feather"
+    # N.B. "v2" invalidates files from the old offset paging, which could
+    # contain duplicated rows (and miss others)
+    cache_name = f"{table}_{materialization}_{last_modified_hash}_v2.feather"
     fp = _cache_dir() / cache_name
-
-    # Earlier versions paged through tables by offset which could duplicate
-    # some rows (and miss others) -> don't reuse such files
-    if fp.exists() and not force_reload:
-        ids = pd.read_feather(fp, columns=["id"]).id
-        if ids.duplicated().any():
-            print(f"Cached {fp.name} contains duplicated rows - downloading again.")
-            force_reload = True
 
     if not fp.exists() or force_reload:
         if verbose:
@@ -259,7 +255,7 @@ def _check_cave_truncation():
         yield
     finally:
         logger.removeHandler(collector)
-    truncated = [m for m in collector.messages if "limit" in m.lower()]
+    truncated = [m for m in collector.messages if "limited query" in m.lower()]
     if truncated:
         raise CaveQueryTruncatedError(truncated[0])
 
@@ -948,7 +944,7 @@ def _get_manc_types(
     meta = _get_manc_meta(source=source).copy()
 
     if backfill_types:
-        _backfill_types(meta, backfill_types)
+        _backfill_types(meta, backfill_types, prefix="manc")
 
     # Drop untyped
     meta = meta[meta.type.notnull()]
@@ -985,49 +981,106 @@ def _align_columns(df):
     )
 
 
-def _backfill_types(meta, backfill_types):
-    """Backfill types from other columns."""
+def _split_compound(label, strict=False):
+    """Split a compound label such as "PS008,PS009" into its parts.
+
+    If `strict`, a dataset prefix (e.g. "flywire:" in "flywire:PS008,PS009") is
+    applied to every part, not just the first.
+    """
+    parts = [p.strip() for p in label.split(",")]
+    if strict and ":" in parts[0]:
+        prefix = parts[0].split(":")[0] + ":"
+        parts = [p if p.startswith(prefix) else prefix + p for p in parts]
+    return parts
+
+
+def _add_compound_edges(G, labels, col, strict=False):
+    """Connect compound labels (e.g. "PS008,PS009") to their parts in label graph `G`.
+
+    Labels where any part is a single letter (e.g. "P1_17a,b") are not split.
+    """
+    for c, count in zip(*np.unique(labels, return_counts=True)):
+        if any(len(s.strip()) == 1 for s in c.split(",")):
+            continue
+        c = c.strip()
+        for part in _split_compound(c, strict):
+            G.add_edge(c, part, weight=count)
+            G.edges[c, part][col] = True
+
+
+def _combine_directions(us, ds, aggregate=True):
+    """Combine up- and downstream edge lists (either may be None).
+
+    If `aggregate`, each direction is summed by pre/post(/roi) first: after IDs
+    have been replaced by types, different partners of the same type produce
+    identical rows that must be summed rather than de-duplicated.
+    N.B. edges between query neurons show up in both directions.
+    """
+    parts = [e for e in (us, ds) if e is not None]
+    if not parts:
+        raise ValueError("`upstream` and `downstream` must not both be False")
+    if aggregate:
+        cols = [c for c in ["pre", "post", "roi"] if c in parts[0].columns]
+        parts = [e.groupby(cols, as_index=False).weight.sum() for e in parts]
+    return pd.concat(parts, axis=0).drop_duplicates()
+
+
+def _group_instance_labels(meta, prefix):
+    """Turn `group` and numeric `instance` annotations into labels.
+
+    `group` is the body ID of one of the neurons in that group (e.g. 10063) and
+    numeric instances look like "{bodyId}_L". Both are turned into labels such as
+    "{prefix}_group_10063" / "{prefix}_instance_10063". Since the identity neuron
+    often doesn't carry the annotation itself, it is added manually.
+
+    Returns
+    -------
+    groups, instances : dict
+                    `{bodyId: label}` (empty if the column doesn't exist).
+
+    """
+    groups, instances = {}, {}
+    if "group" in meta.columns:
+        groups = (
+            meta[meta.group.notnull()]
+            .set_index("bodyId")["group"]
+            .astype(int)
+            .astype(str)
+            .to_dict()
+        )
+
+    if "instance" in meta.columns:
+        # Instance is a bit of a mixed bag: we can get things like `{bodyID}_L`
+        # or `({type})_L`, where the latter is a tentative type which we ignore
+        num_inst = meta.instance.str.extract("^([0-9]+)_[LRM]$")[0]
+        num_inst.index = meta.bodyId.values
+        instances = num_inst[num_inst.notnull()].to_dict()
+
+    def to_labels(d, kind):
+        # Also add the identity neuron (i.e. {group: group})
+        d = {**d, **{int(v): v for v in d.values()}}
+        return {k: f"{prefix}_{kind}_{v}" for k, v in d.items()}
+
+    return to_labels(groups, "group"), to_labels(instances, "instance")
+
+
+def _backfill_types(meta, backfill_types, prefix="mcns"):
+    """Backfill types from other columns.
+
+    N.B. `group` and numeric `instance` values are turned into labels via
+    `_group_instance_labels` - the same naming the label graphs use.
+    """
+    groups, instances = _group_instance_labels(meta, prefix)
     for col in backfill_types:
         # Map column to the correct column in the annotation
         col = _find_column(col, meta)
         if not col:
             continue
 
-        # For "group" and "instance" we need to do a bit of clean-up first
-        if col == "group":
-            # `group` is a body ID of one of the neurons in that group (e.g. 10063)
-            # However, that identity neuron often doesn't have the group itself
-            # so we need to manually fix that
-            groups = (
-                meta[meta.group.notnull()]
-                .set_index("bodyId")["group"]
-                .astype(int)
-                .astype(str)
-                .to_dict()
-            )
-            # For each {bodyID: group} also add {group: group}
-            groups.update({int(v): v for v in groups.values()})
-
-            # Add a prefix to the groups
-            groups = {k: f"mcns_group_{v}" for k, v in groups.items()}
-
+        if col in ("group", "instance"):
+            labels = {"group": groups, "instance": instances}[col]
             miss = meta.type.isnull()
-            meta.loc[miss, "type"] = meta.loc[miss, "bodyId"].map(groups)
-        if col == "instance":
-            # Instance is a bit of a mixed bag: we can get things like
-            # `{bodyID}_L` or `({type})_L`, where the latter is a tentative type
-            # which we will ignore for now
-
-            # First get {ID}_L types
-            num_inst = meta.instance.str.extract("^([0-9]+)_[LRM]$")
-            num_inst.columns = ["instance"]
-            num_inst["bodyId"] = meta.bodyId.values
-            num_inst = num_inst[num_inst.instance.notnull()]
-            num_inst = num_inst.set_index("bodyId").instance.to_dict()
-            num_inst.update({v: v for v in num_inst.values()})
-
-            miss = meta.type.isnull()
-            meta.loc[miss, "type"] = meta.loc[miss, "bodyId"].map(num_inst)
+            meta.loc[miss, "type"] = meta.loc[miss, "bodyId"].map(labels)
 
         meta["type"] = meta.type.fillna(meta[col])
 
@@ -1115,8 +1168,8 @@ def _add_types(
                 Edge list. Must contains columns 'pre', 'post' and 'weight'.
     types :     dict
                 Dictionary mapping ID -> type.
-    col :       'pre' | 'post'
-                Which column to modify.
+    col :       'pre' | 'post' | tuple thereof
+                Which column(s) to modify.
     expand_morphology_types : bool
                 If True, will expand morphology types into connectivity types
                 (e.g. "AVLP524" -> "AVLP524_a,AVLP524_b"). This makes aligning
@@ -1128,34 +1181,16 @@ def _add_types(
                 If provided, will add side to type - e.g. as "SAD003_right".
     sides_rel : bool
                 If True, will record `side` relative to the other neuron, i.e.
-                e.g. as "SAD003_ipsi" or "SAD003_contra".
+                e.g. as "SAD003_ipsi" or "SAD003_contra". If either neuron is on
+                the midline (or has no side), the plain type is used.
 
     Returns
     -------
     edges
 
     """
-    if isinstance(col, (list, tuple, np.ndarray)):
-        # Make only one copy
-        if not inplace:
-            edges = edges.copy()
-        # Add types to all columns
-        for c in col:
-            edges = _add_types(
-                edges,
-                types,
-                c,
-                drop_untyped=drop_untyped,
-                sides=sides,
-                sides_rel=sides_rel,
-                expand_morphology_types=expand_morphology_types,
-                ignore_cn_types=ignore_cn_types,
-                inplace=True,
-            )
-        return edges
-
-    assert col in ("pre", "post")
-    other = {"pre": "post", "post": "pre"}[col]
+    cols = [col] if isinstance(col, str) else list(col)
+    assert all(c in ("pre", "post") for c in cols)
 
     # This removes the connectivity suffixes
     if ignore_cn_types:
@@ -1169,52 +1204,45 @@ def _add_types(
     if not inplace:
         edges = edges.copy()
 
-    # Add type
-    edges["__type__"] = edges[col].map(types)
-    has_type = edges["__type__"].notnull()
-
-    # Add side
+    # Sides of the *original* IDs (relative sides need both ends of the edge)
     if sides:
-        edges["__side__"] = edges[col].map(sides)
+        side_of = {c: edges[c].map(sides) for c in (("pre", "post") if sides_rel else cols)}
 
-        has_side = edges["__side__"].notnull()
-        not_center = ~edges["__side__"].isin(["center", "C", "M"])
+    # Work out the new labels for all columns before replacing any of them
+    new_labels = {}
+    for c in cols:
+        labels = edges[c].map(types)
+        has_type = labels.notnull()
 
-        # Make sides relative to the neuron on the other side of the edge
-        if sides_rel:
-            edges["__side_other__"] = edges[other].map(sides)
-            has_side_both = (
-                edges["__side__"].notnull() & edges["__side_other__"].notnull()
-            )
-            not_center_both = (edges["__side_other__"] != "center") & (
-                edges["__side__"] != "center"
-            )
-            same_side = edges["__side__"] == edges["__side_other__"]
-            edges.loc[
-                has_type & has_side_both & not_center_both & same_side, "__side__"
-            ] = "ipsi"
-            edges.loc[
-                has_type & has_side_both & not_center_both & ~same_side, "__side__"
-            ] = "contra"
+        if sides:
+            side = side_of[c]
+            # Neurons on the midline (or without a side) don't get a side suffix
+            lateral = side.notnull() & ~side.isin(MIDLINE_SIDES)
 
-        # Add side to the type
-        to_mod = has_side & has_type & not_center
-        edges.loc[to_mod, "__type__"] = edges.loc[
-            to_mod, ["__type__", "__side__"]
-        ].apply(lambda x: f"{x.__type__}_{x.__side__}", axis=1)
+            # Make sides relative to the neuron on the other side of the edge
+            if sides_rel:
+                side_other = side_of[{"pre": "post", "post": "pre"}[c]]
+                # Relative side is only defined if both neurons are lateral
+                lateral &= side_other.notnull() & ~side_other.isin(MIDLINE_SIDES)
+                side = pd.Series(
+                    np.where(side == side_other, "ipsi", "contra"), index=edges.index
+                )
 
-    # Replace `col` with type
-    edges[col] = edges[col].astype(object)
-    edges.loc[has_type, col] = edges.loc[has_type, "__type__"]
-    edges.drop(
-        ["__type__", "__side__", "__side_other__"],
-        errors="ignore",
-        inplace=True,
-        axis=1,
-    )
+            # Add side to the type
+            to_mod = has_type & lateral
+            labels = labels.astype(object)
+            labels[to_mod] = labels[to_mod].astype(str) + "_" + side[to_mod].astype(str)
+
+        new_labels[c] = (labels, has_type)
+
+    # Replace IDs with types
+    for c, (labels, has_type) in new_labels.items():
+        edges[c] = edges[c].astype(object)
+        edges.loc[has_type, c] = labels[has_type]
 
     if drop_untyped:
-        edges = edges.loc[has_type].copy()
+        keep = np.logical_and.reduce([has_type.values for _, has_type in new_labels.values()])
+        edges = edges.loc[keep].copy()
 
     return edges
 
