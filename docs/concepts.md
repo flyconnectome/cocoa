@@ -83,8 +83,42 @@ The mapping can be used again, which saves the few seconds that it takes:
 ## Groups
 
 By default, neurons are grouped by dataset. `split_by="side"` also separates left from right, so
-that the two sides of a brain can be compared, too. This does not change labels or features. Groups
-will matter for clusters, which should have neurons of all groups.
+that the two sides of a brain can be compared, too. This does not change labels or features.
+
+Groups matter for two things:
+
+- **Neighbours** are looked for in every group. Datasets differ in how completely neurons were
+  reconstructed, so otherwise all neighbours of a neuron could be from its own dataset.
+- **Clusters** should have neurons of all groups.
+
+## Clusters
+
+A cell type should occur in every dataset, and about as often as expected. `cluster` starts at the
+top of the dendrogram and splits it as long as both halves are balanced:
+
+| `balance` | Accepts clusters with |
+|---|---|
+| `"proportional"`, the default | about the same share of each group as among all neurons. If FlyWire has twice as many neurons as hemibrain, a good cluster has, too |
+| `"equal"` | about as many neurons of each group |
+
+`EqualBalance` and `ProportionalBalance` in `cocoa.clusters` have limits that can be changed, and
+your own function works, too.
+
+An unbalanced split ends the search in that part of the dendrogram. If a type exists in one dataset
+only, this can keep many types together, and you get a warning. `max_height` then says above which
+height to split in any case. Neurons that are not linked through any neighbours are never in the
+same cluster.
+
+To cut without looking at groups, for example with a single dataset, use `n=` for a number of
+clusters or `height=`.
+
+## Dendrograms without all distances
+
+The distances between 100,000 neurons need 40 GB. cocoa only joins neurons and clusters that are
+linked by neighbours, where the heights are exact, and never needs the rest. In our tests, ten
+neighbours per group gave clusters that agree with known types as well as those from all distances.
+
+For small projects, `p.distances()` gives the full matrix for use with SciPy.
 
 ## Connections
 

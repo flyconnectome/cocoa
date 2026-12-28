@@ -15,6 +15,7 @@ edit_uri = "edit/main/docs/"
 nav = [
   { "Getting started" = "index.md" },
   { "Concepts" = "concepts.md" },
+  { "Recipes" = "recipes.md" },
   { "Reference" = "reference.md" },
   { "Plan" = "PLAN.md" },
 ]

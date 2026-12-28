@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "cocoa"
+name = "comparative-connectomics" # `cocoa` is reserved on PyPI. It is still what you import
 dynamic = ["version"]
 description = "Toolkit for comparative connectomics"
 readme = "README.md"
@@ -22,6 +22,7 @@ classifiers = [
 ]
 dependencies = [
     "connecto>=0.5.0",
+    "knnect>=0.1.0",
     "numpy",
     "pandas",
     "pyarrow",
@@ -43,16 +44,18 @@ dependencies = [
 
 [project.optional-dependencies]
 graph = ["scikit-network"]
-dev = ["cocoa[graph]", "pytest>=8.0", "ruff>=0.15"]
+dev = ["comparative-connectomics[graph]", "pytest>=8.0", "ruff>=0.15"]
 docs = ["zensical>=0.0.50", "mkdocstrings[python]>=1.0.6"]
 
 [project.urls]
 Repository = "https://github.com/flyconnectome/cocoa"
+Documentation = "https://flyconnectome.github.io/cocoa/"
 
 [tool.hatch.version]
 path = "cocoa/__version__.py"
 
 [tool.hatch.build.targets.wheel]
+packages = ["cocoa"]
 include = ["cocoa/**/*.py"]
 
 [tool.hatch.build.targets.sdist]

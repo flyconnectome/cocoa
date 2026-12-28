@@ -113,12 +113,20 @@ class Neurons:
         return self.source.annotations.get(fields=fields, verbose=False)
 
     @property
+    def has_annotations(self) -> bool:
+        return self.source is not None or "annotations" in vars(self)
+
+    @property
+    def meshes(self) -> str | None:
+        """Where the shapes of neurons are, if connecto knows."""
+        return None if self.source is None else self.source.spec.segmentation_source
+
+    @property
     def has_labels(self) -> bool:
         """Whether anything says what the labels are."""
         if self.recipe is None:
             return self._labels is not None
-        annotated = self.source is not None or "annotations" in vars(self)
-        return annotated and bool(self.recipe.find(self.annotations))
+        return self.has_annotations and bool(self.recipe.find(self.annotations))
 
     @cached_property
     def labels(self) -> pd.DataFrame:

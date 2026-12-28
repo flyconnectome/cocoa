@@ -260,17 +260,26 @@ take 9 s and 4.4 GB of memory, most of it for loading the connections.
 
 ### 4. Project
 
-- [ ] `find_neighbors`, `embed`, `build_dendrogram`, `cluster`, `combine`, `add`, `table`.
-- [ ] Balance rules (`EqualBalance`, `ProportionalBalance`) carried over.
-- [ ] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
-- [ ] Count connections while reading the file, instead of loading all of them first. A trial
-  needed 1 to 2 GB instead of 7. For `edges="file"`, connecto has to offer its file in parts.
-  Add up parts of several million rows, as small ones are slow.
-- [ ] `save`, `cc.open`, `show`.
-- [ ] First pre-release on PyPI (`1.0.0a1`).
+- [x] `find_neighbors`, `embed`, `build_dendrogram`, `cluster`, `combine`, `add`, `table`.
+- [x] Balance rules (`EqualBalance`, `ProportionalBalance`) carried over. They give the recorded
+  clusters.
+- [x] Full matrix for small sets: `p.distances()`, refused with an explanation above a limit.
+- [x] `save`, `cc.open`, `show`. Both bigclust and its website ignore entries of `info` that they
+  do not know, so dendrograms and history are in the same folder.
+- [ ] First pre-release on PyPI (`1.0.0a1`). Prepared, but the project has to be registered on PyPI.
 
 Done when: the optic lobe example (167,000 neurons) runs from edge files to `show()`
 without exceeding 8 GB of memory.
+
+It takes 3 minutes and 4.5 GB, so there was no need to count connections while reading the file.
+
+What was learned:
+
+- Dendrograms join neurons at the top that have no neighbours in common. These joins are always
+  split now. Before, a few odd neurons there kept all types in one cluster. With default settings,
+  the 457 clusters of the optic lobes agree well with the known types (0.86, as adjusted Rand index).
+- Ten neighbours per group are enough. For three test sets, clusters agreed with the types as well
+  as with all distances.
 
 ### 5. The other datasets, and removal of the old code
 

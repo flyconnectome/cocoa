@@ -2,74 +2,22 @@
 
 import warnings
 
-from dataclasses import dataclass
-
 import numpy as np
 import pandas as pd
 
 from scipy.sparse import csr_matrix, vstack
 
 from .edges import slices
+from .features import Features
 from .labels import as_labels
 from .mapping import GraphMapper
 from .neurons import Neurons
+from .project import Project
 
-__all__ = ["align", "Features", "Project"]
+__all__ = ["align"]
 
-
-@dataclass(frozen=True)
-class Features:
-    """What neurons are compared by: one row per neuron.
-
-    Args:
-        X: A sparse matrix. For connectivity, the numbers of synapses.
-        columns: What each column is. For connectivity, the `direction` of the connection and the
-            `label` of the partners.
-    """
-
-    X: csr_matrix
-    columns: pd.DataFrame
-
-    def __post_init__(self):
-        if self.X.shape[1] != len(self.columns):
-            raise ValueError(
-                f"The matrix has {self.X.shape[1]:,} columns, but {len(self.columns):,} are named."
-            )
-
-    def __repr__(self):
-        rows, columns = self.X.shape
-        filled = self.X.nnz / max(rows * columns, 1)
-        return f"<Features: {rows:,} neurons x {columns:,} columns, {filled:.1%} filled>"
-
-
-@dataclass(repr=False, eq=False)
-class Project:
-    """Neurons, and everything that was computed for them.
-
-    Args:
-        neurons: One row per neuron, in the order of all results:
-
-            - `dataset` and `id`
-            - `group`: which neurons it is from, such as "malecns_left"
-            - `label`: the most specific label that its own dataset has for it
-            - `shared_label`: the label it shares with the other datasets
-            - `cn_frac`: which fraction of its synapses the features cover
-        features: What neurons are compared by, by name. `align` makes "connectivity".
-        mapping: The shared labels of all neurons in the datasets, including partners.
-    """
-
-    neurons: pd.DataFrame
-    features: dict[str, Features]
-    mapping: pd.DataFrame
-
-    def __len__(self):
-        return len(self.neurons)
-
-    def __repr__(self):
-        groups = ", ".join(f"{g} ({n:,})" for g, n in self.neurons.group.value_counts(sort=False).items())
-        lines = [f"<Project: {len(self):,} neurons of {groups}"]
-        lines += [f"  {name}: {f!r}" for name, f in self.features.items()]
-        return "\n".join(lines) + ">"
+# Annotations that connecto gives the same names in all datasets
+KNOWN = ["side", "superclass", "class", "subclass", "nt"]
 
 
 def align(
@@ -136,8 +84,17 @@ def align(
         table["cn_frac"] = np.asarray(X.sum(axis=1)).ravel() / np.concatenate(totals)
     shared = mapping.rename(columns={"label": "shared_label"})
     table = table.merge(shared, on=["dataset", "id"], how="left")
-    order = ["dataset", "id", "group", "label", "shared_label", "cn_frac"]
-    p = Project(table[order], {"connectivity": Features(X[:, used], columns)}, mapping)
+    first = ["dataset", "id", "group", "label", "shared_label", "cn_frac"]
+    table = table[first + [c for c in table if c not in first]]
+    p = Project(
+        table,
+        {"connectivity": Features(X[:, used], columns)},
+        mapping,
+        meshes={n.dataset: n.meshes for n in neurons if n.meshes},
+        verbose=verbose,
+    )
+    how = "a mapping of your own" if mapped else vars(mapper or GraphMapper())
+    p._did("align", "connectivity", datasets=datasets, split_by=split_by, mapper=how)
     if verbose:
         _report(p)
     return p
@@ -147,8 +104,17 @@ def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
     table = pd.DataFrame({"dataset": neurons.dataset, "id": neurons.ids, "group": neurons.name})
     table["label"] = None
     if neurons.has_labels or not mapped:
-        first = neurons.labels.drop_duplicates("id").set_index("id").label
-        table["label"] = table.id.map(first)
+        labels = neurons.labels[neurons.labels.id.isin(neurons.ids)]
+        table["label"] = table.id.map(labels.drop_duplicates("id").set_index("id").label)
+        # What others call it, which helps to judge the results
+        for vocabulary, own in labels.groupby("vocabulary"):
+            if vocabulary != neurons.dataset:
+                own = own.drop_duplicates("id").set_index("id").label
+                table[f"label_{vocabulary}"] = table.id.map(own)
+    if neurons.has_annotations:
+        known = neurons.annotations.drop_duplicates("id").set_index("id")
+        for column in known.columns.intersection(KNOWN):
+            table[column] = table.id.map(known[column]).astype(object)
     if split_by is None:
         return table
 
@@ -189,6 +155,6 @@ def _count(edges, ids, labelled, codes, n_labels):
 
 
 def _report(p):
-    print(f"{p!r}\n  covering {p.neurons.cn_frac.mean():.0%} of the neurons' synapses on average")
+    print(f"{p!r}\nThe features cover {p.neurons.cn_frac.mean():.0%} of the neurons' synapses on average")
     if (none := (p.neurons.cn_frac.fillna(0) == 0).sum()):
         print(f"  {none:,} neurons have no partners with shared labels")
