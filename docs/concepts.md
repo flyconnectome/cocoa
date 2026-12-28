@@ -5,12 +5,13 @@
 A label is anything that neurons are called: a type, a name from another dataset, or the number of
 a group that has no name yet. A neuron can have several. In the male CNS, for example:
 
-| dataset | id | label | source | vocabulary |
-|---|---|---|---|---|
-| malecns | 10001 | DNp01 | type | malecns |
-| malecns | 10001 | Giant Fiber | hemibrainType | hemibrain |
+| dataset | id | label | source | vocabulary | own |
+|---|---|---|---|---|---|
+| malecns | 10001 | DNp01 | type | malecns | True |
+| malecns | 10001 | Giant Fiber | hemibrainType | hemibrain | False |
 
-`source` is the column of the annotations, and `vocabulary` says whose name it is. The male
+`source` is the column of the annotations, `vocabulary` says whose name it is, and `own` whether it is
+the name in the dataset itself. The male
 CNS also has groups, which approximate types within the dataset and are usually finer than these.
 They get labels such as "mcns_group_10063", without a vocabulary. `Neurons.labels`
 is this table for *all* neurons of the dataset, because partners need labels, too.
@@ -46,8 +47,9 @@ which takes long to separate again.
 A single mistake can have the same effect. If one of 1,400 neurons of type KCg-m is called KCab in
 another dataset, all of both types are connected. A name from another dataset is therefore ignored if
 it is rare for a type *and* that type is rare among all neurons with this name. If the name clearly
-belongs to another type, the second is enough. "Rare" is less than 5%, or `min_share`. This matters most for datasets that are still being annotated,
-such as BANC. If a shared label still combines more than 20 types of a dataset, you get a warning.
+belongs to another type, the second is enough. "Rare" is less than 5%, or `min_share`. This matters
+most for datasets that are still being annotated, such as BANC. If a shared label still combines more
+than 20 types of a dataset, you get a warning.
 
 Neurons that are left without a counterpart have no shared label. They can still be compared, by
 their partners, but do not count as partners themselves.

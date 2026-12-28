@@ -63,12 +63,12 @@ class Neurons:
         rois: str | Iterable[str] | None = None,
         by_roi: bool = False,
     ):
-        self.source = None if isinstance(dataset, str) else dataset
-        self.dataset = dataset if self.source is None else dataset.name
+        self._source = None if isinstance(dataset, str) else dataset
+        self.dataset = dataset if self._source is None else dataset.name
         self.name = name or self.dataset
         self.rois, self.by_roi = rois, by_roi
         self._edges, self._labels = edges, labels
-        self.recipe = _recipe(labels, self.dataset)
+        self._recipe = _recipe(labels, self.dataset)
         self._given = annotations is not None
         if self._given:
             self.annotations = with_ids(annotations, f"annotations of {self.dataset}")
@@ -83,8 +83,8 @@ class Neurons:
     def _find(self, neurons) -> np.ndarray:
         if neurons is None and self._given:
             ids = self.annotations["id"]
-        elif self.source is not None and not _are_ids(neurons):
-            ids = self.source.ids(neurons)
+        elif self._source is not None and not _are_ids(neurons):
+            ids = self._source.ids(neurons)
         elif neurons is None:
             ids = self.annotations["id"]
         elif _are_ids(neurons):
@@ -100,60 +100,58 @@ class Neurons:
 
     @cached_property
     def annotations(self) -> pd.DataFrame:
-        """Annotations of all neurons in the dataset."""
-        if self.source is None:
+        """Annotations of all neurons in the dataset, as connecto has them.
+
+        Changing this table does not change `labels`. Pass your own as `annotations=` for that.
+        """
+        if self._source is None:
             raise ValueError(
                 f"There are no annotations for {self.dataset!r}. Pass `annotations=`, or a "
                 "dataset of connecto."
             )
-        return self.source.annotations.get(verbose=False)
-
-    @cached_property
-    def _columns(self) -> pd.DataFrame:
-        """Annotations to make labels of, with the original `type`.
-
-        connecto fills gaps in it from other columns, which are labels of their own in recipes. Those
-        who ask for a column by its name mean the one that they see, though.
-        """
-        by_name = isinstance(self._labels, (str, list, tuple))
-        if self._given or by_name or not any("type" in names for names in self.recipe.names):
-            return self.annotations
-        return self.source.annotations.get(fields={"type": ("type",)}, verbose=False)
+        return self._source.annotations.get(verbose=False)
 
     @property
-    def has_annotations(self) -> bool:
-        return self.source is not None or self._given
+    def _has_annotations(self) -> bool:
+        return self._source is not None or self._given
 
     @property
-    def meshes(self) -> str | None:
+    def _meshes(self) -> str | None:
         """Where the shapes of neurons are, if connecto knows."""
-        return None if self.source is None else self.source.spec.segmentation_source
+        return None if self._source is None else self._source.spec.segmentation_source
 
     @property
-    def has_labels(self) -> bool:
+    def _has_labels(self) -> bool:
         """Whether anything says what the labels are."""
-        if self.recipe is None:
+        if self._recipe is None:
             return self._labels is not None
-        return self.has_annotations and bool(self.recipe.find(self._columns))
+        return self._has_annotations and bool(self._recipe._find(self.annotations))
 
     @cached_property
     def labels(self) -> pd.DataFrame:
         """Labels of all neurons in the dataset. See `cocoa.labels` for the columns."""
-        if self.recipe is None and self._labels is None:
+        if self._recipe is None and self._labels is None:
             raise ValueError(
                 f"cocoa does not know which annotations of {self.dataset} are labels. Say so, for "
                 f'example with `labels="type"`. It knows: {", ".join(RECIPES)}.'
             )
-        if self.recipe is None:
+        if self._recipe is None:
             return as_labels(self._labels, self.dataset)
-        missing = self.recipe.vocabularies.keys() - self.recipe.find(self._columns).keys() - self.recipe.optional
+        by_name = isinstance(self._labels, (str, list, tuple))
+        if self._given or by_name or not any("type" in names for names in self._recipe._names):
+            annotations = self.annotations
+        else:
+            # connecto fills gaps in `type` from other columns, which are labels of their own in
+            # recipes. Those who ask for a column by its name mean the one that they see, though.
+            annotations = self._source.annotations.get(fields={"type": ("type",)}, verbose=False)
+        missing = self._recipe._vocabularies.keys() - self._recipe._find(annotations).keys() - self._recipe.optional
         if missing:
             message = f"The annotations of {self.dataset} have no {', '.join(sorted(missing))}"
             if self._labels is not None:
-                there = ", ".join(map(str, self._columns.columns))
+                there = ", ".join(map(str, annotations.columns))
                 raise ValueError(f"{message}. There are: {there}.")
             warnings.warn(f"{message}, so fewer labels will match.", stacklevel=3)
-        return make_labels(self._columns, self.recipe, self.dataset)
+        return make_labels(annotations, self._recipe, self.dataset)
 
     @cached_property
     def edges(self) -> pd.DataFrame:
@@ -161,10 +159,10 @@ class Neurons:
         via = self._edges if isinstance(self._edges, str) else None
         if via not in ("server", "file"):
             edges = read_edges(self._edges, self.ids, rois=self.rois, by_roi=self.by_roi)
-        elif self.source is None:
+        elif self._source is None:
             raise ValueError(f"Pass `edges=` with the connections of {self.dataset!r}.")
         else:
-            edges = self.source.connectivity.edges(
+            edges = self._source.connectivity.edges(
                 self.ids, via=via, rois=self.rois, by_roi=self.by_roi
             )
 

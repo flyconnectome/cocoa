@@ -29,8 +29,8 @@ is fetched by [connecto](https://schlegelp.github.io/connecto/).
 
 - **FlyWire** has the newer "Princeton" synapses. `co.FlyWire(synapses="buhmann")` has those that the
   publications of 2024 are based on.
-- **Labels**: names that hardly any similar neurons have are ignored. `cc.GraphMapper(min_share=0)`
-  uses all of them, as before.
+- **Labels**: names from other datasets that do not fit the type of a neuron are
+  [ignored](concepts.md#finding-shared-labels). `cc.GraphMapper(min_share=0)` uses all of them, as before.
 - **BANC** neurons are also matched by the names of matching types in other datasets.
 - **Groups** are only used for neurons without a type, if there is a single dataset.
   `cc.GraphMapper(prefer_groups=True)` prefers them, as before.

@@ -21,7 +21,7 @@ guesses that nobody has checked, which start with "auto:" in one of the tables f
 from dataclasses import replace
 
 recipe = cc.RECIPES["flywire"]
-recipe = replace(recipe, exclude=recipe.exclude | {"KCab"})
+recipe = replace(recipe, exclude=recipe.exclude | {"KCab", "/KCg"})    # and all that start with KCg
 fw = cc.Neurons(co.FlyWire(), "/KC.*", labels=recipe)
 ```
 

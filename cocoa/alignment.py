@@ -9,7 +9,7 @@ from scipy.sparse import vstack
 
 from .edges import count_partners
 from .features import by_direction
-from .labels import are_own, as_labels
+from .labels import as_labels
 from .mapping import GraphMapper
 from .neurons import Neurons
 from .project import Project
@@ -42,7 +42,9 @@ def align(
         raise TypeError(f"Expected `cc.Neurons(...)`, got {', '.join(wrong)}.")
     datasets = list(dict.fromkeys(n.dataset for n in neurons))
 
-    mapped = mapper is not None and not isinstance(mapper, GraphMapper)
+    if mapper is None:
+        mapper = GraphMapper()
+    mapped = not isinstance(mapper, GraphMapper)
     tables = [_table(n, split_by, mapped) for n in neurons]
     table = pd.concat(tables, ignore_index=True)
     if table.duplicated(["dataset", "id"]).any():
@@ -53,7 +55,7 @@ def align(
         labels = pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates()
         if none := [d for d in datasets if not (labels.dataset == d).any()]:
             raise ValueError(f"There are no labels for {' and '.join(none)}, so nothing can match.")
-        mapping = (mapper or GraphMapper()).map(labels)
+        mapping = mapper.map(labels)
     else:
         mapping = pd.concat([as_labels(mapper, d) for d in datasets])
         mapping = mapping[["dataset", "id", "label"]].drop_duplicates(["dataset", "id"])
@@ -79,15 +81,15 @@ def align(
     table = table.merge(shared, on=["dataset", "id"], how="left")
     first = ["dataset", "id", "group", "label", "shared_label", "cn_frac"]
     table = table[first + [c for c in table if c not in first]]
-    meshes = {n.dataset: n.meshes for n in neurons if n.meshes}
+    meshes = {n.dataset: n._meshes for n in neurons if n._meshes}
     p = Project(
         table,
-        {"connectivity": by_direction(X, names)},
-        mapping,
+        features={"connectivity": by_direction(X, names)},
+        mapping=mapping,
         info={"neuroglancer": {"source": meshes}} if meshes else {},
         verbose=verbose,
     )
-    how = "a mapping of your own" if mapped else vars(mapper or GraphMapper())
+    how = "a mapping of your own" if mapped else dict(vars(mapper))
     p._did("align", "connectivity", datasets=datasets, split_by=split_by, mapper=how)
     if verbose:
         _report(p)
@@ -97,13 +99,13 @@ def align(
 def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
     table = pd.DataFrame({"dataset": neurons.dataset, "id": neurons.ids, "group": neurons.name})
     table["label"] = None
-    if neurons.has_labels or not mapped:
+    if neurons._has_labels or not mapped:
         labels = neurons.labels[neurons.labels.id.isin(neurons.ids)]
         table["label"] = _of(table.id, labels).label
         # What others call it, which helps to judge the results
-        for vocabulary, names in labels[~are_own(labels)].groupby("vocabulary"):
+        for vocabulary, names in labels[~labels.own].groupby("vocabulary"):
             table[f"label_{vocabulary}"] = _of(table.id, names).label
-    if neurons.has_annotations:
+    if neurons._has_annotations:
         try:
             known = _of(table.id, neurons.annotations)
         except Exception as e:

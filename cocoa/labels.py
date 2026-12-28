@@ -8,12 +8,15 @@ Labels are a plain table with one row per label of a neuron:
 | `label` | For example "DA1_lPN" |
 | `source` | Where it is from, which is usually a column of the annotations |
 | `vocabulary` | Whose name it is, such as FlyWire's. Empty for groups, which have no name |
+| `own` | Whether it is what neurons are called in their own dataset |
 
 A neuron's most specific label comes first.
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+import re
+
+from collections.abc import Iterable, Mapping
+from dataclasses import KW_ONLY, dataclass
 
 import pandas as pd
 
@@ -21,7 +24,11 @@ from .ids import with_ids
 
 __all__ = ["Recipe", "RECIPES", "make_labels"]
 
-COLUMNS = ["dataset", "id", "label", "source", "vocabulary"]
+COLUMNS = ["dataset", "id", "label", "source", "vocabulary", "own"]
+
+
+def as_list(x) -> list:
+    return [x] if isinstance(x, str) else list(x)
 
 
 @dataclass(frozen=True)
@@ -29,11 +36,13 @@ class Recipe:
     """Which annotations of a dataset are labels.
 
     Args:
-        columns: Columns with labels, most specific first, and whose names they hold. A column can
-            have several names, as sources of annotations differ. The first one found is used.
+        columns: Columns with labels, most specific first, and whose names they hold. The first are
+            those of the dataset itself. A column can have several names, as sources of annotations
+            differ. The first one found is used.
         optional: Columns that only some sources have, so that nobody has to be told.
         exclude: Labels to ignore, such as "KC", which stands for thousands of neurons, or "TBD".
-            With a star at the end, all that start like this, such as "auto:*".
+            Also patterns, which start with a slash as in connecto: "/auto:" for all labels that
+            start with "auto:".
         groups: If given, groups of neurons get labels that start with this, such as
             "mcns_group_10063". They approximate types within the dataset and are usually finer
             than its types. A group has the ID of one of its neurons, in the column `group` or as
@@ -44,30 +53,35 @@ class Recipe:
     """
 
     columns: Mapping[str | tuple[str, ...], str]
-    optional: frozenset[str] = frozenset()
-    exclude: frozenset[str] = frozenset()
+    _: KW_ONLY
+    optional: Iterable[str] = ()
+    exclude: Iterable[str] = ()
     groups: str = ""
     group_ids: str = "id"
     fine_suffix: str = ""
 
+    def __post_init__(self):
+        for name in ("optional", "exclude"):
+            object.__setattr__(self, name, frozenset(as_list(getattr(self, name))))
+
     @property
-    def names(self) -> list[tuple[str, ...]]:
+    def _names(self) -> list[tuple[str, ...]]:
         """All names of each column."""
         return [(c,) if isinstance(c, str) else tuple(c) for c in self.columns]
 
     @property
-    def vocabularies(self) -> dict[str, str]:
+    def _vocabularies(self) -> dict[str, str]:
         """Whose names each column has, by the first of its own names."""
-        return {names[0]: vocabulary for names, vocabulary in zip(self.names, self.columns.values())}
+        return {names[0]: vocabulary for names, vocabulary in zip(self._names, self.columns.values())}
 
-    def find(self, annotations: pd.DataFrame) -> dict[str, str]:
+    def _find(self, annotations: pd.DataFrame) -> dict[str, str]:
         """The columns that are there, by their first name in the recipe.
 
         Sources of the same annotations write them as "flywireType" or "flywire_type".
         """
         there = {_plain(c): c for c in annotations.columns} | {c: c for c in annotations.columns}
         found = {}
-        for names in self.names:
+        for names in self._names:
             columns = [there.get(c, there.get(_plain(c))) for c in names]
             if column := next(filter(None, columns), None):
                 found[names[0]] = column
@@ -75,7 +89,7 @@ class Recipe:
 
 
 # For sensory neurons and others without a type
-UNKNOWN = frozenset("TBD SNxxxx SNppxx SNxxx SAxxxx SAxxx undefined".split())
+UNKNOWN = "TBD SNxxxx SNppxx SNxxx SAxxxx SAxxx undefined".split()
 
 RECIPES = {
     # The labels without suffix are its morphology types, which neuPrint does not have. The rule
@@ -90,11 +104,10 @@ RECIPES = {
             "hemibrainType": "hemibrain",
             "mancType": "manc",
         },
-        exclude=frozenset(
-            "KC ER LC PB Delta P1 LT mAL MeMe Mi ML FB Dm DNp FC FS OL T Y TuBu Descending".split()
-            + ["Lamina_R1-R6", "Ascending Interneuron", "P1_L candidate"]
-        )
-        | UNKNOWN,
+        exclude=[
+            *"KC ER LC PB Delta P1 LT mAL MeMe Mi ML FB Dm DNp FC FS OL T Y TuBu Descending".split(),
+            "Lamina_R1-R6", "Ascending Interneuron", "P1_L candidate", *UNKNOWN,
+        ],
         groups="mcns",
     ),
     "flywire": Recipe(
@@ -103,8 +116,8 @@ RECIPES = {
             "malecns_type": "malecns",
             "hemibrain_type": "hemibrain",
         },
-        optional=frozenset({"malecns_type"}),  # only in FlyTable
-        exclude=frozenset({"mAL", "mAL1,mAL2A,mAL2B,mAL3A,mAL3B,mAL4,mAL5A,mAL5B,mAL6"}),
+        optional=["malecns_type"],  # only in FlyTable
+        exclude=["mAL", "mAL1,mAL2A,mAL2B,mAL3A,mAL3B,mAL4,mAL5A,mAL5B,mAL6"],
     ),
     "manc": Recipe(columns={"type": "manc"}, exclude=UNKNOWN, groups="manc"),
     # Names as in CAVE, in FlyTable and in neuPrint
@@ -116,15 +129,14 @@ RECIPES = {
             ("manc_121_cell_type", "manc_cell_type"): "manc",
             ("hemibrain_121_cell_type", "hemibrain_cell_type"): "hemibrain",
         },
-        exclude=frozenset(
-            "KC ORN PAM JO CS FS sensory_fragment unknown_sensory unknown_antennal_sensory".split()
-            + ["unknown_maxillary-labial_sensory", "auto:*"]
-        )
-        | UNKNOWN,
+        exclude=[
+            *"KC ORN PAM JO CS FS sensory_fragment unknown_sensory unknown_antennal_sensory".split(),
+            "unknown_maxillary-labial_sensory", *UNKNOWN, "/auto:",
+        ],
     ),
     "aedes": Recipe(
         columns={"type": "aedes", "flywire_type": "flywire"},
-        exclude=frozenset({"JO", "LHN"}) | UNKNOWN,
+        exclude=["JO", "LHN", *UNKNOWN],
         groups="aedes",
         group_ids="serial_id",
     ),
@@ -141,14 +153,14 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
         dataset: Name of the dataset, for the table.
     """
     annotations = with_ids(annotations, f"annotations of {dataset}")
-    found = recipe.find(annotations)
+    found = recipe._find(annotations)
     if not found:
         raise ValueError(
-            f"The annotations of {dataset} have none of the columns {', '.join(recipe.vocabularies)}. "
+            f"The annotations of {dataset} have none of the columns {', '.join(recipe._vocabularies)}. "
             f"Say where the labels are, for example with `labels=\"type\"`. There are: "
             f"{', '.join(map(str, annotations.columns))}."
         )
-    parts = [(name, recipe.vocabularies[name], annotations[column]) for name, column in found.items()]
+    parts = [(name, recipe._vocabularies[name], annotations[column]) for name, column in found.items()]
     if recipe.fine_suffix:
         name, vocabulary, fine = parts[0]
         coarse = fine.astype("string").str.replace(recipe.fine_suffix, "", regex=True)
@@ -156,27 +168,25 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
     if recipe.groups:
         parts += [(f"unnamed {kind}", None, x) for kind, x in _group_labels(annotations, recipe).items()]
 
+    home = next(iter(recipe.columns.values()))
     table = pd.concat([
         pd.DataFrame({
             "dataset": dataset, "id": annotations["id"], "label": label.astype("string"),
-            "source": source, "vocabulary": vocabulary,
+            "source": source, "vocabulary": vocabulary, "own": vocabulary == home,
         })
         for source, vocabulary, label in parts
     ])
-    table = _clean(table.dropna(subset="label"))
-    starts = tuple(x[:-1] for x in recipe.exclude if x.endswith("*"))
-    ignored = [
-        label for label in table.label.unique()
-        if label.startswith(starts) or not recipe.exclude.isdisjoint([label, *split(label)])
-    ]
-    return table[~table.label.isin(ignored)].reset_index(drop=True)
+    return without(_clean(table.dropna(subset="label")), recipe.exclude)
 
 
-def are_own(labels: pd.DataFrame) -> pd.Series:
-    """Which labels are what neurons are called in their own dataset."""
-    # Two datasets can be of the same brain, and then have the same names
-    known = {dataset: next(iter(recipe.columns.values())) for dataset, recipe in RECIPES.items()}
-    return (labels.vocabulary == labels.dataset) | (labels.vocabulary == labels.dataset.map(known))
+def without(labels: pd.DataFrame, exclude) -> pd.DataFrame:
+    """Labels without those that are excluded by name or pattern, or have a part that is."""
+    patterns = tuple(re.compile(x[1:]) for x in exclude if x.startswith("/"))
+    ignored = {
+        label for label in labels.label.unique()
+        if any(x in exclude or any(p.match(x) for p in patterns) for x in (label, *split(label)))
+    }
+    return labels[~labels.label.isin(ignored)].reset_index(drop=True)
 
 
 def split(label: str) -> list[str]:
@@ -246,4 +256,6 @@ def as_labels(labels, dataset: str) -> pd.DataFrame:
     for column, value in (("source", "user"), ("vocabulary", dataset)):
         if column not in labels:
             labels[column] = value
+    if "own" not in labels:
+        labels["own"] = labels.vocabulary == dataset
     return _clean(labels)
