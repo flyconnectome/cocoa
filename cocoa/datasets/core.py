@@ -16,6 +16,21 @@ class DataSet(ABC):
     def __len__(self):
         return len(self.neurons)
 
+    @property
+    def neurons(self):
+        """IDs of the neurons in this dataset."""
+        return self._neurons
+
+    @neurons.setter
+    def neurons(self, value):
+        value = np.asarray(value)
+        # Compiled connectivity is only valid for the neurons it was compiled for
+        if not np.array_equal(value, getattr(self, "_neurons", None)):
+            for attr in ("edges_", "adj_", "dists_"):
+                if hasattr(self, attr):
+                    delattr(self, attr)
+        self._neurons = value
+
     def __repr__(self):
         props = f"label={self.label};neurons={len(self.neurons)}"
         for prop in ("meta_source",):
@@ -26,6 +41,15 @@ class DataSet(ABC):
     @property
     def type(self):
         return str(type(self))[:-2].split(".")[-1]
+
+    # Settings that change a dataset's labels (and hence any mappings)
+    _label_attrs = ("materialization", "meta_source", "backfill_types", "exclude_bad_types")
+
+    def _label_key(self):
+        """Hashable key for the dataset type plus the settings that change its labels."""
+        return (self.type,) + tuple(
+            (a, str(getattr(self, a))) for a in self._label_attrs if hasattr(self, a)
+        )
 
     @property
     def syn_counts(self):
@@ -80,11 +104,26 @@ class DataSet(ABC):
         if sides is None:
             raise ValueError("No side information available for this dataset.")
 
+        # Neurons without a side come back as NaN or as their own ID
+        sides = np.asarray(sides, dtype=object)
+        has_side = np.array(
+            [
+                isinstance(s, str) and s.lower() not in ("", "nan", "none") and s != str(n)
+                for s, n in zip(sides, self.neurons)
+            ],
+            dtype=bool,
+        )
+        if not has_side.all():
+            print(
+                f"Warning: skipping {(~has_side).sum():,} neurons without a side "
+                f"in dataset {self.label}."
+            )
+
         datasets = []
-        for s in np.unique(sides):
+        for s in np.unique(sides[has_side].astype(str)):
             ds = self.copy()
             ds.label = f"{self.label}_{s.lower()}"
-            ds.neurons = self.neurons[sides == s]
+            ds.neurons = self.neurons[has_side & (sides == s)]
             datasets.append(ds)
 
         return datasets
@@ -178,7 +217,9 @@ class DataSet(ABC):
                 def try_remove_side(x):
                     if not isinstance(x, str):
                         return x
-                    for side in ("_L", "_R", "_C", "_M", "_left", "_right", "_center"):
+                    for side in (
+                        "_L", "_R", "_C", "_M", "_left", "_right", "_center", "_ipsi", "_contra"
+                    ):
                         if x.endswith(side):
                             return x[:-len(side)]
                     return x

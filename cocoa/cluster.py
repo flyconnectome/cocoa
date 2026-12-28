@@ -27,7 +27,6 @@ from matplotlib.collections import PatchCollection
 
 from .datasets import FlyWire, Hemibrain, MaleCNS, MaleVNC
 from .datasets.core import DataSet
-from .datasets.ds_utils import _add_types
 from .cluster_utils import (  # noqa: F401
     extract_homogeneous_clusters,
     extract_homogeneous_clusters_knn,
@@ -53,8 +52,12 @@ def req_compile(func):
 
     @functools.wraps(func)
     def inner(*args, **kwargs):
-        if not hasattr(args[0], "dists_"):
-            args[0].compile()
+        self = args[0]
+        # N.B. datasets drop their compiled edges when their neurons change
+        if not hasattr(self, "dists_") or any(
+            not hasattr(ds, "edges_") for ds in self.datasets
+        ):
+            self.compile()
         return func(*args, **kwargs)
 
     return inner
@@ -138,6 +141,11 @@ class Clustering:
                     f"Clustering already contains a dataset with label '{ds.label}'."
                 )
             self._datasets.append(ds)
+
+            # Any previous results are now stale
+            for attr in ("dists_", "vect_", "vect_sources_", "vect_labels_", "cn_frac_"):
+                if hasattr(self, attr):
+                    delattr(self, attr)
 
         return self
 
@@ -331,58 +339,34 @@ class Clustering:
 
         printv("Combining connectivity vectors... ", verbose=verbose, end="")
 
-        # Apply the mappings to the individual datasets
+        # Apply the mappings to the individual datasets: replace partner IDs
+        # (upstream: "pre", downstream: "post") with their labels
+        partner_labels = []
         for ds in self.datasets:
-            up = ds.edges_.loc[ds.edges_.post.isin(ds.neurons)].copy()
-            down = ds.edges_.loc[ds.edges_.pre.isin(ds.neurons)].copy()
-
             # Extract the mappings for this dataset (if necessary)
             ds_mappings = extract_mappings(self.mappings_, ds)
 
-            up = _add_types(
-                up,
-                types=ds_mappings,
-                drop_untyped=ignore_unlabeled,  # drop untyped neurons
-                col="pre",
-                sides=None,
-                sides_rel=False,
-            )
+            parts = []
+            for col, query_col in (("pre", "post"), ("post", "pre")):
+                e = ds.edges_.loc[ds.edges_[query_col].isin(ds.neurons)].copy()
+                labels = e[col].map(ds_mappings)
+                if ignore_unlabeled:
+                    e, labels = e[labels.notnull()], labels[labels.notnull()]
+                else:
+                    # Keep untyped partners as single-neuron labels ("{dataset}:{id}")
+                    labels = labels.fillna(f"{ds.type}:" + e[col].astype(str))
+                e[col] = labels.values
+                parts.append(e.groupby(["pre", "post"], as_index=False).weight.sum())
 
-            down = _add_types(
-                down,
-                types=ds_mappings,
-                drop_untyped=ignore_unlabeled,  # drop untyped neurons
-                col="post",
-                sides=None,
-                sides_rel=False,
-            )
-
-            ds.edges_proc_ = pd.concat(
-                (
-                    up.groupby(["pre", "post"], as_index=False).weight.sum(),
-                    down.groupby(["pre", "post"], as_index=False).weight.sum(),
-                ),
-                axis=0,
-            ).drop_duplicates()
+            ds.edges_proc_ = pd.concat(parts, axis=0).drop_duplicates()
+            partner_labels.append(set(parts[0].pre) | set(parts[1].post))
 
         # Find labels that exist in all datasets
         if join == "inner":
-            to_use = set(self.datasets[0].edges_proc_.pre.unique().tolist()) | set(
-                self.datasets[0].edges_proc_.post.unique().tolist()
-            )
-            for ds in self.datasets[1:]:
-                to_use = to_use & (
-                    set(ds.edges_proc_.pre.unique().tolist())
-                    | set(ds.edges_proc_.post.unique().tolist())
-                )
+            to_use = set.intersection(*partner_labels)
         elif join in ("outer", "existing"):
             # Get all labels
-            to_use = set(self.datasets[0].edges_proc_.pre.unique().tolist()) | set(
-                self.datasets[0].edges_proc_.post.unique().tolist()
-            )
-            for ds in self.datasets[1:]:
-                to_use = to_use | set(ds.edges_proc_.pre.unique().tolist())
-                to_use = to_use | set(ds.edges_proc_.post.unique().tolist())
+            to_use = set.union(*partner_labels)
 
             # For each label check if it exists "in theory" in all datasets
             # even if it's not present in the connectivity vectors
@@ -397,8 +381,8 @@ class Clustering:
         if ignore_unlabeled:
             to_use = to_use & set(self.mappings_.values())
 
-        # Convert to array
-        to_use = np.array(list(to_use))
+        # Convert to array (sorted so that the column order is reproducible)
+        to_use = np.array(sorted(to_use, key=str), dtype=object)
 
         # Exclude labels
         if exclude_labels is not None:
@@ -480,7 +464,8 @@ class Clustering:
         vect = pd.concat(adjacencies, axis=0)
 
         # Make sure the counts fit into VECT_DTYPE (which is kept small to save memory)
-        max_count = vect.max().max() if vect.size else 0
+        # N.B. each cell is one (aggregated) edge, so checking the edges is enough
+        max_count = max((ds.edges_proc_.weight.max() for ds in self.datasets), default=0)
         if max_count > np.iinfo(VECT_DTYPE).max:
             raise ValueError(
                 f"Connectivity vector contains counts of up to {max_count:,} which "
@@ -533,8 +518,10 @@ class Clustering:
             self.vect_ = self.vect_.iloc[keep]
             self.vect_sources_ = self.vect_sources_[keep]
             self.vect_labels_ = self.vect_labels_[keep]
+            self.cn_frac_ = self.cn_frac_.iloc[keep]
 
         # Calculate distances
+        self.metric_ = metric
         if skip_distance:
             printv("Skipping distance calculation.", verbose=verbose)
             self.dists_ = None
@@ -619,13 +606,12 @@ class Clustering:
                     for i, l in zip(ds.neurons, ds.get_labels(ds.neurons))
                 }
             )
+        # N.B. neurons without an actual type show up with their own ID as label
+        # (as int or str) -> we set these to None
+        lbl = [labels.get((i, s)) for i, s in zip(table.id, table.dataset)]
         table["label"] = [
-            labels.get((i, s), i) for i, s in zip(table.id, table.dataset)
+            None if l is None or str(l) == str(i) else l for i, l in zip(table.id, lbl)
         ]
-
-        # Neurons without an actual type will show up with their own ID as label
-        # Here we set these to None
-        table.loc[table.label == table.id.astype(str), "label"] = None
 
         # Add fraction of connectivity used
         table["cn_frac_used"] = self.cn_frac_.values[leafs]
@@ -683,6 +669,7 @@ class Clustering:
             umap_kwargs=umap_kwargs,
             hover_cols=hover_cols,
             neuropil_source=neuropil_source,
+            distance_metric=getattr(self, "metric_", "cosine").lower(),
         )
 
     @req_compile

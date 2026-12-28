@@ -447,7 +447,8 @@ class SimpleMapper(BaseMapper):
         datasets = self._unique_datasets
 
         # Check if we already have a mapping for this combination of datasets
-        ds_identifier = tuple(sorted([d.type for d in datasets]))
+        # N.B. includes settings such as `meta_source` that change the labels
+        ds_identifier = tuple(sorted(d._label_key() for d in datasets))
         ds_string = ", ".join([d.label for d in datasets])
         if ds_identifier in self._CACHE and not force_rebuild:
             self.report(
@@ -753,7 +754,8 @@ class GraphMapper(BaseMapper):
         datasets = self._unique_datasets
 
         # Check if we already have a mapping for this combination of datasets and settings
-        ds_identifier = tuple(sorted([d.type for d in datasets]))
+        # N.B. includes settings such as `meta_source` that change the labels
+        ds_identifier = tuple(sorted(d._label_key() for d in datasets))
         # Build a hashable identifier for this mapper instance
         self_identifier = self._cache_identifier(ds_identifier)
         ds_string = ", ".join([d.type for d in datasets])
