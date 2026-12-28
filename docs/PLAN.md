@@ -91,8 +91,8 @@ Rust         neighbours, UMAP, dendrogram, 2-hop         knows nothing about neu
 | Object | Contents |
 |---|---|
 | `Neurons` | Dataset, IDs, edges, labels |
-| `Edges` | `pre, post, weight`, optionally `roi`. A thin wrapper around a table |
-| `Labels` | Table of `dataset, id, label, source` |
+| Edges | A plain table: `pre, post, weight`, optionally `roi` |
+| Labels | A plain table: `dataset, id, label, source, vocabulary` |
 | `Features` | Sparse matrix, plus what each column means |
 | `Neighbors` | Two arrays: indices and distances |
 | `Dendrogram` | SciPy linkage, plus the leaf order |
@@ -232,14 +232,26 @@ maintainers.
 
 ### 3. Align, for two datasets
 
-- [ ] `Neurons`, `Edges`, `Labels`, `Features`, `align`.
-- [ ] Recipes for hemibrain and maleCNS.
-- [ ] `GraphMapper` working from `Labels`.
-- [ ] First documentation pages, published from here on.
+- [x] `Neurons`, `Features`, `align`. Edges and labels are plain tables, as a wrapper added nothing.
+- [x] Recipes for hemibrain and maleCNS.
+- [x] `GraphMapper` working from a table of labels. It is `cocoa.mapping.GraphMapper` until the
+  old one goes in phase 5.
+- [x] First documentation pages. They are published once GitHub Pages is switched on.
 
 Done when: results match the reference from phase 0, or each difference is explained.
-Known ones: connecto includes small fragments as partners, which lowers `cn_frac`, and it
-drops self-connections.
+
+They do, for all 1,120 neurons and all but one of 53,641 mapped neurons and partners. That one
+has the type CL090_d and is now called that. The old mapper called it CL090_c, because it told
+neurons apart that have the same labels in different columns.
+
+Live results differ from the old code in two known ways: connecto includes small fragments as
+partners, which lowers `cn_frac`, and it drops self-connections. With a single dataset, 2,222 of
+165,415 male CNS neurons get another label. Most used to be named after their group although an
+equally specific type exists.
+
+All of hemibrain and the central brain of the male CNS (57,561 neurons, 60 million connections)
+take 10 s and 7 GB of memory, most of it for connections with unlabelled partners. This has to
+shrink for the goal of phase 4.
 
 ### 4. Project
 

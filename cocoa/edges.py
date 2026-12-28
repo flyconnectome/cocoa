@@ -1,0 +1,90 @@
+"""Reading connections from files and tables, whatever their columns are called."""
+
+from collections.abc import Iterable
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.dataset as pads
+
+__all__ = ["read_edges"]
+
+# What published files and servers call them
+NAMES = {
+    "pre": ["pre", "body_pre", "bodyId_pre", "pre_root_id", "pre_pt_root_id"],
+    "post": ["post", "body_post", "bodyId_post", "post_root_id", "post_pt_root_id"],
+    "weight": ["weight", "syn_count", "n_syn"],
+    "roi": ["roi", "neuropil"],
+}
+FORMATS = {".feather": "feather", ".arrow": "feather", ".parquet": "parquet", ".csv": "csv"}
+
+
+def read_edges(
+    source: str | Path | pd.DataFrame,
+    ids: Iterable[int] | None = None,
+    *,
+    rois: str | Iterable[str] | None = None,
+    by_roi: bool = False,
+) -> pd.DataFrame:
+    """Connections as a table with the columns `pre`, `post` and `weight`.
+
+    Connections of a neuron with itself are left out, as they are nearly always mistakes in the
+    reconstruction.
+
+    Args:
+        source: A table, or a file in Feather, Parquet or CSV format, which can be larger than
+            the memory. Common names of columns are recognised.
+        ids: Only connections from or to these neurons.
+        rois: Only synapses in these neuropils. Needs a column with neuropils.
+        by_roi: Keep one row per neuropil, in a column `roi`, instead of their sum.
+    """
+    if isinstance(source, pd.DataFrame):
+        data = pads.dataset(pa.Table.from_pandas(source, preserve_index=False))
+        what = "The table"
+    else:
+        path = Path(source).expanduser()
+        if not path.exists():
+            raise FileNotFoundError(f"There is no file {path}.")
+        suffix = path.with_suffix("").suffix if path.suffix == ".gz" else path.suffix
+        if suffix not in FORMATS:
+            raise ValueError(f"Cannot read {path.name}. Use one of: {', '.join(FORMATS)}.")
+        data = pads.dataset(path, format=FORMATS[suffix])
+        what = path.name
+
+    found = {
+        name: next((c for c in names if c in data.schema.names), None)
+        for name, names in NAMES.items()
+    }
+    if missing := [n for n in ("pre", "post", "weight") if not found[n]]:
+        raise ValueError(
+            f"{what} has no column for {' and '.join(missing)}. "
+            f"It has: {', '.join(data.schema.names)}. Rename them to pre, post and weight."
+        )
+    if (rois is not None or by_roi) and not found["roi"]:
+        raise ValueError(f"{what} does not say in which neuropil synapses are.")
+
+    columns = {n: pads.field(found[n]) for n in ("pre", "post")}
+    columns = {n: c.cast(pa.int64()) for n, c in columns.items()}
+    keep = columns["pre"] != columns["post"]
+    if ids is not None:
+        ids = pa.array(np.asarray(ids, dtype=np.int64))
+        keep &= columns["pre"].isin(ids) | columns["post"].isin(ids)
+    if rois is not None:
+        rois = [rois] if isinstance(rois, str) else list(rois)
+        keep &= pads.field(found["roi"]).isin(rois)
+    columns["weight"] = pads.field(found["weight"]).cast(pa.int64())
+
+    keys = ["pre", "post"]
+    if found["roi"]:
+        columns["roi"] = pads.field(found["roi"]).cast(pa.string())
+        keys += ["roi"] if by_roi else []
+
+    edges = data.to_table(columns=columns, filter=keep)
+    if found["roi"]:
+        edges = edges.group_by(keys).aggregate([("weight", "sum")])
+        edges = edges.rename_columns([*keys, "weight"]).select(["pre", "post", "weight", *keys[2:]])
+    if len(edges) and pc.min(edges["weight"]).as_py() < 0:
+        raise ValueError(f"{what} has connections with a negative number of synapses.")
+    return edges.to_pandas()

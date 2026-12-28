@@ -1,0 +1,401 @@
+"""The new interface on small made-up connectomes, and on the reference data."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import cocoa as cc
+
+from cocoa.mapping import GraphMapper
+from reference_data import read
+
+SIDES = {"L": "left", "R": "right", "M": "center"}  # as connecto translates them
+# The one neuron for which the mapping differs from the old one. Its own type is CL090_d. The old
+# code told neurons apart that have the same labels in different columns, and gave it CL090_c.
+DIFFERS = 24587
+
+
+def neurons(name):
+    ann = read(f"{name}_annotations").rename(columns={"bodyId": "id"})
+    if "somaSide" in ann:
+        ann["side"] = ann.somaSide.fillna(ann.rootSide).map(SIDES)
+    ids = np.sort(ann["id"][ann["query"]])
+    return cc.Neurons(name, ids, edges=read(f"{name}_edges"), annotations=ann)
+
+
+@pytest.fixture(scope="module")
+def both():
+    return neurons("hemibrain"), neurons("malecns")
+
+
+@pytest.fixture(scope="module")
+def aligned(both):
+    return cc.align(*both, verbose=False)
+
+
+# ----------------------------------------------------------------- the reference
+
+
+def test_mapping_is_as_before(aligned):
+    expected = read("expected_mapping")
+    expected.loc[expected.id == DIFFERS, "label"] = "CL090_d"
+    pd.testing.assert_frame_equal(aligned.mapping, expected)
+
+
+def test_strict_mapping_is_as_before(both):
+    found = GraphMapper(strict=True).map(pd.concat([n.labels for n in both]))
+    pd.testing.assert_frame_equal(found, read("expected_mapping_strict"))
+
+
+def test_neurons_are_as_before(aligned):
+    columns = ["dataset", "id", "label", "cn_frac"]
+    pd.testing.assert_frame_equal(aligned.neurons[columns], read("expected_neurons"))
+
+
+def test_features_are_as_before(aligned):
+    X, columns = aligned.features["connectivity"].X.tocoo(), aligned.features["connectivity"].columns
+    found = pd.concat(
+        [
+            aligned.neurons[["dataset", "id"]].iloc[X.row].reset_index(drop=True),
+            columns.iloc[X.col].reset_index(drop=True),
+        ],
+        axis=1,
+    ).assign(weight=X.data)
+
+    def table(features):
+        # See DIFFERS
+        label = features.label.replace(["CL090_c", "CL090_d"], "CL090_c or d")
+        keys = ["dataset", "id", "direction", "label"]
+        return features.assign(label=label).groupby(keys).weight.sum()
+
+    pd.testing.assert_series_equal(table(found), table(read("expected_features")), check_dtype=False)
+
+
+# ------------------------------------------------------------------------ labels
+
+
+def labels(**datasets):
+    """`labels(a={1: "T1", 2: ["T1", "T2"]})`, most specific label first."""
+    rows = [
+        (dataset, i, label, f"column{n}", dataset)
+        for dataset, neurons in datasets.items()
+        for i, names in neurons.items()
+        for n, label in enumerate([names] if isinstance(names, str) else names)
+    ]
+    return pd.DataFrame(rows, columns=["dataset", "id", "label", "source", "vocabulary"])
+
+
+def mapped(table, **settings):
+    """`{"a1": "T1"}` for neuron 1 of dataset a"""
+    m = GraphMapper(**settings).map(table)
+    return dict(zip(m.dataset + m.id.astype(str), m.label))
+
+
+def test_only_labels_that_all_datasets_have():
+    table = labels(a={1: "T1", 2: "T2"}, b={1: "T1", 3: "T3"})
+    assert mapped(table) == {"a1": "T1", "b1": "T1"}
+    assert mapped(table, keep=["T2"]) == {"a1": "T1", "b1": "T1", "a2": "T2"}
+    three = pd.concat([table, labels(c={1: "T2"})])
+    assert mapped(three) == {}
+
+
+def test_compound_labels_match_their_parts():
+    table = labels(a={1: "PS008", 2: "PS009"}, b={1: "PS008,PS009"})
+    assert mapped(table) == dict.fromkeys(["a1", "a2", "b1"], "PS008")
+    assert mapped(table, names="all") == dict.fromkeys(["a1", "a2", "b1"], "PS008,PS009")
+
+
+@pytest.mark.parametrize("label", ["P1_17a,b", "CB.FB3,4A9", "(M_adPNm4,M_adPNm5)b"])
+def test_not_everything_with_a_comma_is_compound(label):
+    first = label.strip("(").split(",")[0]
+    assert mapped(labels(a={1: label}, b={1: first})) == {}
+
+
+def test_groups_are_split_as_finely_as_possible():
+    """All four share the coarse label, but the fine ones match on their own."""
+    fine = {i: [f"T{'a' if i < 4 else 'b'}", "T"] for i in range(8)}
+    found = mapped(labels(a=fine, b=fine))
+    together = [{found[f"{d}{i}"] for d in "ab" for i in ids} for ids in (range(4), range(4, 8))]
+    assert [len(names) for names in together] == [1, 1] and together[0] != together[1]
+    # With no fine labels in one dataset, only the coarse one is left
+    assert set(mapped(labels(a=fine, b=dict.fromkeys(range(8), "T"))).values()) == {"T"}
+
+
+def test_strict_mapping_compares_within_a_vocabulary():
+    table = labels(a={1: "X"}, b={1: "X"})
+    assert mapped(table) and not mapped(table, strict=True)
+    table["vocabulary"] = "a"
+    assert mapped(table, strict=True) == {"a1": "a:X", "b1": "a:X"}
+
+
+def test_strict_compound_labels_keep_their_vocabulary():
+    table = labels(a={1: "PS009"}, b={1: "PS008,PS009"}).assign(vocabulary="a")
+    assert mapped(table, strict=True, names="first") == {"a1": "a:PS009", "b1": "a:PS009"}
+
+
+def test_synonyms_and_excluded_labels():
+    table = labels(a={1: "Giant Fiber", 2: "KC"}, b={1: "DNp01", 2: "KC"})
+    assert mapped(table, exclude="KC") == {}
+    found = mapped(table, synonyms={"Giant Fiber": "DNp01"})
+    assert found["a1"] == found["b1"] == "DNp01" and found["a2"] == "KC"
+
+
+def test_matches_through_other_neurons():
+    # Neuron 1 of `a` has a label in common only with neuron 2, which has one in common with `b`
+    table = labels(a={1: "group", 2: ["group", "T"]}, b={1: "T"})
+    assert mapped(table) == {"a2": "T", "b1": "T"}
+    assert set(mapped(table, allow_indirect=True)) == {"a1", "a2", "b1"}
+
+
+def test_mapping_does_not_depend_on_the_order_of_labels(both):
+    table = pd.concat([n.labels for n in both])
+    table = table[table.label.str.match("LC|PS|SMP|CL09")]
+    a = GraphMapper().map(table)
+    pd.testing.assert_frame_equal(a, GraphMapper().map(table.sample(frac=1, random_state=1)))
+
+
+def test_one_dataset_uses_the_most_specific_labels():
+    table = labels(a={1: ["MeTu4", "MeTu4e"], 2: ["MeTu4", "MeTu4e"], 3: ["MeTu4"]})
+    assert mapped(table) == {"a1": "MeTu4e", "a2": "MeTu4e", "a3": "MeTu4"}
+
+
+def test_the_graph_shows_why_neurons_match():
+    table = labels(a={1: "PS008", 2: "PS008"}, b={7: "PS008,PS009"})
+    G = GraphMapper().graph(table, around="PS009")
+    assert {"PS008", "PS009", "PS008,PS009"} < set(G)
+    assert sorted(d["ids"] for _, d in G.nodes(data=True) if "ids" in d) == [[1, 2], [7]]
+    with pytest.raises(ValueError, match="No neuron is labelled 'PS010'"):
+        GraphMapper().graph(table, around="PS010")
+
+
+def test_recipe_for_the_male_cns():
+    ann = pd.DataFrame({
+        "id": [1, 2, 3, 4, 5, 6, 7],
+        "type": ["KC", None, None, None, " ", None, None],
+        "flywireType": ["KCab", None, None, None, None, None, None],
+        "group": [None, None, 2, 99, None, 98, None],
+        "instance": [None, None, None, None, "7_L", None, "(maybe)_R"],
+        "side": ["left", "left", "right", "left", "left", "center", "right"],
+    })
+    found = cc.make_labels(ann, cc.RECIPES["malecns"], "malecns")
+    assert list(zip(found.id, found.label, found.vocabulary)) == [
+        (1, "KCab", "flywire"),  # KC is too coarse
+        (2, "mcns_group_2", "malecns"),  # which gives the group its name
+        (3, "mcns_group_2", "malecns"),
+        (6, "mcns_group_98", "malecns"),  # alone, but on the midline. 4 is just alone
+        (5, "mcns_instance_7", "malecns"),
+        (7, "mcns_instance_7", "malecns"),
+    ]
+
+
+# ------------------------------------------------------------------------- edges
+
+EDGES = pd.DataFrame({"pre": [1, 1, 1, 2, 9], "post": [2, 2, 1, 3, 8],
+                      "weight": [3, 4, 5, 6, 7], "roi": ["A", "B", "A", "A", "A"]})
+
+
+@pytest.mark.parametrize("kind", ["table", "feather", "parquet", "csv", "csv.gz"])
+@pytest.mark.parametrize("names", [("pre", "post", "weight"), ("body_pre", "body_post", "syn_count")])
+def test_reading_edges(kind, names, tmp_path):
+    table = EDGES.rename(columns=dict(zip(EDGES, names)))
+    source = table if kind == "table" else tmp_path / f"edges.{kind}"
+    if kind in ("feather", "parquet"):
+        getattr(table, f"to_{kind}")(source)
+    elif kind != "table":
+        table.to_csv(source, index=False)
+
+    # Neuropils are summed, and the connection of 1 with itself is left out
+    def read(**kwargs):
+        return sorted(cc.read_edges(source, **kwargs).itertuples(index=False, name=None))
+
+    assert read() == [(1, 2, 7), (2, 3, 6), (9, 8, 7)]
+    assert read(ids=[2]) == [(1, 2, 7), (2, 3, 6)]
+    assert read(ids=[2], rois="B") == [(1, 2, 4)]
+    assert read(ids=[1], by_roi=True) == [(1, 2, 3, "A"), (1, 2, 4, "B")]
+
+
+def test_edges_that_cannot_be_read(tmp_path):
+    with pytest.raises(ValueError, match="no column for post and weight. It has: pre, to"):
+        cc.read_edges(pd.DataFrame({"pre": [1], "to": [2]}))
+    with pytest.raises(ValueError, match="does not say in which neuropil"):
+        cc.read_edges(EDGES.drop(columns="roi"), rois="A")
+    with pytest.raises(FileNotFoundError):
+        cc.read_edges(tmp_path / "edges.feather")
+    (tmp_path / "edges.xlsx").touch()
+    with pytest.raises(ValueError, match="Cannot read edges.xlsx"):
+        cc.read_edges(tmp_path / "edges.xlsx")
+
+
+# ----------------------------------------------------------------------- neurons
+
+
+class FakeDataset:
+    """A dataset of connecto, as far as cocoa uses it."""
+
+    name = "hemibrain"
+
+    def __init__(self):
+        self.asked = []
+        self.annotations = self.connectivity = self
+
+    def ids(self, x):
+        return np.array([1, 2])
+
+    def get(self, *, fields, verbose):
+        self.asked.append(fields)
+        return pd.DataFrame({"id": [1, 2, 3], "type": ["T1", "T2", "T3"]})
+
+    def edges(self, ids, **kwargs):
+        self.asked.append(kwargs)
+        return EDGES[EDGES.pre != EDGES.post].drop(columns="roi")
+
+
+def test_neurons_from_connecto():
+    ds = FakeDataset()
+    n = cc.Neurons(ds, "/T.*", rois="A")
+    assert n.dataset == n.name == "hemibrain" and n.ids.tolist() == [1, 2] and not ds.asked
+    assert len(n.edges) and ds.asked == [{"rois": "A", "by_roi": False}]
+    with pytest.warns(UserWarning, match=r'no morphology_type.*annotations="github"'):
+        assert n.labels.label.tolist() == ["T1", "T2", "T3"]
+    # Not the one that connecto fills up from other columns
+    assert ds.asked[1] == {"type": ("type",)}
+
+    assert len(cc.Neurons(ds, [1], edges="file").edges) and ds.asked[-1] == {"via": "file"}
+    with pytest.raises(ValueError, match="does not say where"):
+        cc.Neurons(ds, [1], edges="file", rois="A").edges  # noqa: B018
+
+
+@pytest.mark.parametrize("given", [
+    {1: "T1", 2: "T2"},
+    pd.Series({1: "T1", 2: "T2"}),
+    pd.DataFrame({"id": [1, 2, 3], "label": ["T1", "T2", None]}),
+    pd.DataFrame({"dataset": ["me", "me", "you"], "id": [1, 2, 3], "label": ["T1", "T2", "T3"]}),
+])
+def test_labels_of_your_own(given):
+    n = cc.Neurons("me", [1, 2], edges=EDGES, labels=given)
+    assert list(zip(n.labels.id, n.labels.label)) == [(1, "T1"), (2, "T2")]
+    assert set(n.labels.dataset) == {"me"}
+
+
+def test_columns_as_labels():
+    ann = pd.DataFrame({"id": [1, 2], "fine": ["a1", None], "coarse": ["a", "b"]})
+    n = cc.Neurons("me", edges=EDGES, annotations=ann, labels=["fine", "coarse"])
+    assert n.labels.label.tolist() == ["a1", "a", "b"] and n.ids.tolist() == [1, 2]
+
+
+@pytest.mark.parametrize("args, kwargs, attribute, error", [
+    ((), {}, "labels", "does not know which annotations of me are labels"),
+    ((), {"labels": "typo"}, "labels", "none of the columns typo.*There are: id, type"),
+    ((), {"labels": {1: "T"}}, "edges", "Pass `edges=`"),
+    (([5, 6],), {"edges": EDGES}, "edges", "None of the 2 neurons in 'me' have connections"),
+])
+def test_what_is_missing_is_explained(args, kwargs, attribute, error):
+    ann = pd.DataFrame({"id": [1, 2], "type": ["T1", "T2"]})
+    n = cc.Neurons("me", *args, annotations=ann, **kwargs)
+    with pytest.raises(ValueError, match=error):
+        getattr(n, attribute)
+
+
+def test_ids_must_be_exact():
+    with pytest.raises(TypeError, match="whole numbers"):
+        cc.Neurons("me", [720575940604407468.0], edges=EDGES)
+    assert cc.Neurons("me", [2, 1, 2], edges=EDGES).ids.tolist() == [2, 1]
+
+
+# ------------------------------------------------------------------------- align
+
+
+def made_up(name, shift=0, **kwargs):
+    """Neurons 1 and 2 on either side, with partners of type P (two of them) and Q."""
+    edges = pd.DataFrame({"pre": [1, 1, 2, 5, 1], "post": [3, 4, 5, 1, 2], "weight": [1, 2, 3, 4, 5]})
+    ann = pd.DataFrame({"id": [1, 2, 3, 4, 5, 6], "type": ["A", "B", "P", "P", "Q", None],
+                        "side": ["left", "right", None, None, None, None]})
+    edges[["pre", "post"]] += shift
+    ann["id"] += shift
+    settings = {"labels": "type", "annotations": ann, "edges": edges} | kwargs
+    return cc.Neurons(name, [1 + shift, 2 + shift], **settings)
+
+
+def table(project):
+    f = project.features["connectivity"]
+    index = [f"{g}:{i}" for g, i in zip(project.neurons.group, project.neurons.id)]
+    names = f.columns.direction.str.removesuffix("stream") + " " + f.columns.label
+    return pd.DataFrame(f.X.toarray().astype(int), index=index, columns=names)
+
+
+def test_features_are_sums_over_partners():
+    # The same IDs in both datasets are different neurons
+    p = cc.align(made_up("x"), made_up("y"), verbose=False)
+    want = {"down B": [5, 0], "down P": [3, 0], "down Q": [0, 3], "up A": [0, 5], "up Q": [4, 0]}
+    want = pd.DataFrame({k: v * 2 for k, v in want.items()}, index=["x:1", "x:2", "y:1", "y:2"])
+    pd.testing.assert_frame_equal(table(p), want)
+    assert p.neurons.cn_frac.tolist() == [1] * 4
+    assert p.neurons.shared_label.tolist() == ["A", "B"] * 2
+
+
+def test_connections_to_labels_that_are_not_shared_count_as_missing():
+    x = made_up("x")
+    y = made_up("y", labels={1: "A", 2: "B", 3: "P", 4: "P", 5: "other"})
+    p = cc.align(x, y, verbose=False)
+    assert "down Q" not in table(p)
+    np.testing.assert_allclose(p.neurons.cn_frac, [8 / 12, 5 / 8] * 2)
+
+
+def test_split_by_side(capsys):
+    p = cc.align(made_up("x"), made_up("y"), split_by="side")
+    assert p.neurons.group.tolist() == ["x_left", "x_right", "y_left", "y_right"]
+    assert "x_left (1), x_right (1)" in capsys.readouterr().out
+
+    both = cc.Neurons("x", [1, 3], annotations=made_up("x").annotations, edges=made_up("x").edges,
+                      labels="type")
+    with pytest.warns(UserWarning, match="Leaving out 1 of 2 neurons in 'x' without a side"):
+        assert cc.align(both, split_by="side", verbose=False).neurons.id.tolist() == [1]
+    with pytest.raises(ValueError, match="no column 'colour'"):
+        cc.align(both, split_by="colour")
+
+
+def test_one_dataset_in_two_parts():
+    x = made_up("x")
+    parts = [cc.Neurons("x", [i], labels=x._labels, annotations=x.annotations, edges=x._edges,
+                        name=f"part {i}") for i in (1, 2)]
+    p = cc.align(*parts, verbose=False)
+    assert p.neurons.group.tolist() == ["part 1", "part 2"]
+    assert (table(p).to_numpy() == table(cc.align(x, verbose=False)).to_numpy()).all()
+    with pytest.raises(ValueError, match="in several of the sets"):
+        cc.align(x, x)
+
+
+def test_a_mapping_of_your_own():
+    mapping = pd.DataFrame({"dataset": ["x"] * 2 + ["y"] * 2, "id": [3, 4, 3, 4], "label": "partner"})
+    p = cc.align(made_up("x"), made_up("y"), mapper=mapping, verbose=False)
+    assert table(p).to_dict("list") == {"down partner": [3, 0, 3, 0]}
+
+
+def test_mistakes_when_aligning():
+    with pytest.raises(ValueError, match="nothing to align"):
+        cc.align()
+    with pytest.raises(TypeError, match="got str"):
+        cc.align("hemibrain")
+    with pytest.raises(ValueError, match="No label is shared by x and y"):
+        cc.align(made_up("x"), made_up("y", labels={1: "Z"}))
+
+
+def test_neurons_without_connections():
+    x = made_up("x")
+    alone = cc.Neurons("x", [1, 6], labels="type", annotations=x.annotations, edges=x._edges)
+    with pytest.warns(UserWarning, match="1 of 2 neurons in 'x' have no connections"):
+        p = cc.align(alone, verbose=False)
+    assert p.neurons.cn_frac.isna().tolist() == [False, True]
+    assert p.features["connectivity"].X.shape[0] == 2
+
+
+@pytest.mark.network
+def test_live():
+    import connecto as co
+
+    hb = cc.Neurons(co.Hemibrain(annotations="github"), "/FC1.*")
+    mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
+    p = cc.align(hb, mcns, split_by="side")
+    assert len(p.neurons.group.unique()) == 4
+    assert p.neurons.cn_frac.min() > 0.5
+    assert (p.neurons.shared_label.str.startswith("FC1")).all()
