@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 
 from .edges import read_edges, slices
-from .labels import RECIPES, Recipe, as_ids, as_labels, make_labels
+from .ids import as_ids, as_series, with_ids
+from .labels import RECIPES, Recipe, as_labels, make_labels
 
 if TYPE_CHECKING:
     import connecto
@@ -69,9 +70,7 @@ class Neurons:
         self._edges, self._labels = edges, labels
         self.recipe = _recipe(labels, self.dataset)
         if annotations is not None:
-            if "id" not in annotations:
-                raise ValueError("The annotations need a column `id` with the IDs of neurons.")
-            self.annotations = annotations.reset_index(drop=True)
+            self.annotations = with_ids(annotations, f"annotations of {self.dataset}")
         self.ids = self._find(neurons)
 
     def __len__(self):
@@ -88,12 +87,12 @@ class Neurons:
         elif neurons is None:
             ids = self.annotations["id"]
         elif _are_ids(neurons):
-            ids = np.atleast_1d(neurons)
+            ids = neurons
         else:
             raise TypeError(
                 f"Give IDs of neurons, as cocoa cannot search {self.dataset!r} for {neurons!r}."
             )
-        ids = pd.unique(as_ids(ids, "IDs"))
+        ids = pd.unique(as_ids(ids))
         if not len(ids):
             raise ValueError(f"No neurons in {self.dataset} match {neurons!r}.")
         return ids
@@ -115,9 +114,11 @@ class Neurons:
 
     @property
     def has_labels(self) -> bool:
-        """Whether anything is known about labels, without having to look."""
+        """Whether anything says what the labels are."""
+        if self.recipe is None:
+            return self._labels is not None
         annotated = self.source is not None or "annotations" in vars(self)
-        return annotated if self.recipe else self._labels is not None
+        return annotated and bool(self.recipe.find(self.annotations))
 
     @cached_property
     def labels(self) -> pd.DataFrame:
@@ -184,4 +185,4 @@ def _recipe(labels, dataset) -> Recipe | None:
 
 def _are_ids(x) -> bool:
     # Decimals, too, for which there is an explanation later on
-    return x is not None and np.asarray(x).dtype.kind in "iuf"
+    return x is not None and pd.api.types.is_numeric_dtype(as_series(x))

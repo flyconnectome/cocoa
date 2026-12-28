@@ -174,6 +174,20 @@ def test_synonyms_and_excluded_labels():
     assert found["a1"] == found["b1"] == "DNp01" and found["a2"] == "KC"
 
 
+@pytest.mark.parametrize("synonyms", [
+    {"DNp01": ["Giant Fiber", "GF"]}, {"Giant Fiber": "DNp01", "GF": "DNp01"},
+])
+def test_synonyms_through_a_name_that_nobody_has(synonyms):
+    table = labels(a={1: "Giant Fiber"}, b={1: "GF"})
+    assert mapped(table, synonyms=synonyms) == {"a1": "DNp01", "b1": "DNp01"}
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_labels_without_a_vocabulary(strict):
+    table = labels(a={1: "T"}, b={1: "T"}).assign(vocabulary=np.nan)
+    assert mapped(table, strict=strict) == {"a1": "T", "b1": "T"}
+
+
 def test_strict_mapping_heeds_the_other_settings():
     """They used to be compared with "a:KC", so they did nothing."""
     table = labels(a={1: "Giant Fiber", 2: "KC", 3: "T"}, b={1: "DNp01", 2: "KC"})
@@ -215,7 +229,9 @@ def test_the_graph_shows_why_neurons_match():
     assert sorted(d["ids"] for _, d in G.nodes(data=True) if "ids" in d) == [[1, 2], [7]]
     with pytest.raises(ValueError, match="No neuron is labelled 'PS010'"):
         GraphMapper().graph(table, around="PS010")
-    assert "a:PS009" in GraphMapper(strict=True).graph(table.assign(vocabulary="a"), "PS009")
+    for label in ("PS009", "a:PS009"):  # as in the data, or in the mapping
+        G = GraphMapper(strict=True).graph(table.assign(vocabulary="a"), around=label)
+        assert "a:PS009" in G
 
 
 def test_recipe_for_the_male_cns():
@@ -249,6 +265,19 @@ def test_exact_names_of_columns_come_first():
     ann = pd.DataFrame({"id": [1], "cell_type": ["A"], "cellType": ["B"]})
     for column, label in (("cellType", "B"), ("cell_type", "A")):
         assert cc.make_labels(ann, cc.Recipe({column: "x"}), "x").label.tolist() == [label]
+
+
+def test_coarse_parts_of_compound_labels():
+    ann = pd.DataFrame({"id": [1, 2], "type": ["KC,PS009", "PS008,PS009"]})
+    found = cc.make_labels(ann, cc.Recipe({"type": "x"}, too_coarse=frozenset(["KC"])), "x")
+    assert found.label.tolist() == ["PS008,PS009"]
+
+
+@pytest.mark.parametrize("column", ["label", "source", "dataset", "vocabulary"])
+def test_columns_can_have_any_name(column):
+    ann = pd.DataFrame({"id": [1], column: ["A"]})
+    found = cc.make_labels(ann, cc.Recipe({column: "v"}), "x")
+    assert found.to_numpy().tolist() == [["x", 1, "A", column, "v"]]
 
 
 def test_only_groups_count_as_unnamed():
@@ -294,8 +323,13 @@ def test_estimated_weights_keep_their_decimals():
 def test_edges_that_cannot_be_read(tmp_path):
     with pytest.raises(TypeError, match="IDs with decimals in pre"):
         cc.read_edges(EDGES.assign(pre=[1, 1, 1, 2, None]))
-    with pytest.raises(ValueError, match="connections without a weight"):
-        cc.read_edges(EDGES.drop(columns="roi").assign(weight=[1, 2, 3, None, 4]))
+    # Also if they are summed over neuropils, which would hide it
+    for edges in (EDGES, EDGES.drop(columns="roi")):
+        with pytest.raises(ValueError, match="connections without a weight"):
+            cc.read_edges(edges.assign(weight=[1, None, 3, 3, 4]))
+        with pytest.raises(ValueError, match="negative number"):
+            cc.read_edges(edges.assign(weight=[5, -3, 3, 3, 4]))
+    assert len(cc.read_edges(EDGES.assign(note=["x", 1, None, 2.5, []]))) == 3
     with pytest.raises(ValueError, match="no column for post and weight. It has: pre, to"):
         cc.read_edges(pd.DataFrame({"pre": [1], "to": [2]}))
     with pytest.raises(ValueError, match="does not say in which neuropil"):
@@ -412,11 +446,26 @@ def test_annotations_of_your_own():
 
 
 def test_ids_must_be_exact():
-    with pytest.raises(TypeError, match="IDs in labels of me must be whole numbers"):
+    with pytest.raises(TypeError, match="IDs in the labels of me must be whole numbers"):
         cc.Neurons("me", [1], labels={720575940604407468.0: "T"}).labels  # noqa: B018
     with pytest.raises(TypeError, match="whole numbers"):
         cc.Neurons("me", [720575940604407468.0], edges=EDGES)
     assert cc.Neurons("me", [2, 1, 2], edges=EDGES).ids.tolist() == [2, 1]
+    for ids in ({1, 2}, {1: "T", 2: "T"}.keys(), pd.array([1, None, 2], dtype="Int64"), range(1, 3)):
+        assert cc.Neurons("me", ids, edges=EDGES).ids.tolist() == [1, 2]
+        assert len(cc.read_edges(EDGES, ids)) == 2
+    with pytest.raises(TypeError, match="whole numbers"):
+        cc.read_edges(EDGES, [1.0])
+
+
+def test_ids_of_annotations_must_be_exact():
+    """Decimals gave labels to the wrong neurons."""
+    big = 720575940604407468
+    with pytest.raises(TypeError, match="IDs in the annotations of me"):
+        cc.Neurons("me", [1], annotations=pd.DataFrame({"id": [big, None], "type": ["A", "B"]}))
+    ann = pd.DataFrame({"id": pd.array([big, None], dtype="Int64"), "type": ["A", "B"]})
+    n = cc.Neurons("me", annotations=ann, labels="type")
+    assert n.ids.tolist() == n.labels.id.tolist() == [big]
 
 
 # ------------------------------------------------------------------------- align
@@ -483,6 +532,8 @@ def test_labels_of_all_parts_are_used():
     """Whichever was passed last used to win."""
     left = made_up("x", [1], labels={3: "P"}, name="left")
     right = made_up("x", [2], labels={5: "Q"}, name="right")
+    none = made_up("x", [2], labels={}, name="none")
+    assert cc.align(left, none, verbose=False).mapping.id.tolist() == [3]
     for order in ((left, right), (right, left)):
         p = cc.align(*order, verbose=False)
         assert dict(zip(p.mapping.id, p.mapping.label)) == {3: "P", 5: "Q"}
@@ -513,6 +564,11 @@ def test_a_mapping_is_enough():
     mapping = pd.DataFrame({"dataset": "x", "id": [3, 4], "label": "P"})
     p = cc.align(x, mapper=mapping, verbose=False)
     assert table(p).to_dict("list") == {"down P": [3, 0]} and p.neurons.label.isna().all()
+
+    ann = pd.DataFrame({"id": [1, 2], "side": ["left", "right"]})
+    known = cc.Neurons("malecns", [1, 2], edges=made_up("x").edges, annotations=ann)
+    p = cc.align(known, split_by="side", mapper=mapping.assign(dataset="malecns"), verbose=False)
+    assert p.neurons.group.tolist() == ["malecns_left", "malecns_right"]
 
 
 def test_a_dataset_without_labels():

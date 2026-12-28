@@ -3,11 +3,12 @@
 from collections.abc import Iterable
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as pads
+
+from .ids import as_ids
 
 __all__ = ["read_edges"]
 
@@ -41,7 +42,9 @@ def read_edges(
         by_roi: Keep one row per neuropil, in a column `roi`, instead of their sum.
     """
     if isinstance(source, pd.DataFrame):
-        data = pads.dataset(pa.Table.from_pandas(source, preserve_index=False))
+        known = [c for c in source if c in sum(NAMES.values(), [])]
+        table = pa.Table.from_pandas(source[known], preserve_index=False)
+        data, there = pads.dataset(table), list(map(str, source.columns))
         what = "The table"
     else:
         path = Path(source).expanduser()
@@ -51,6 +54,7 @@ def read_edges(
         if suffix not in FORMATS:
             raise ValueError(f"Cannot read {path.name}. Use one of: {', '.join(FORMATS)}.")
         data = pads.dataset(path, format=FORMATS[suffix])
+        there = data.schema.names
         what = path.name
 
     found = {
@@ -60,7 +64,7 @@ def read_edges(
     if missing := [n for n in ("pre", "post", "weight") if not found[n]]:
         raise ValueError(
             f"{what} has no column for {' and '.join(missing)}. "
-            f"It has: {', '.join(data.schema.names)}. Rename them to pre, post and weight."
+            f"It has: {', '.join(there)}. Rename them to pre, post and weight."
         )
     if (rois is not None or by_roi) and not found["roi"]:
         raise ValueError(f"{what} does not say in which neuropil synapses are.")
@@ -69,12 +73,12 @@ def read_edges(
         if pa.types.is_floating(data.schema.field(found[n]).type):
             raise TypeError(
                 f"{what} has IDs with decimals in {found[n]}, which cannot hold large ones exactly. "
-                'Read them as "Int64" if some are missing.'
+                'If some are missing, read them as "Int64".'
             )
     columns = {n: pads.field(found[n]).cast(pa.int64()) for n in ("pre", "post")}
     keep = columns["pre"] != columns["post"]
     if ids is not None:
-        ids = pa.array(np.asarray(ids, dtype=np.int64))
+        ids = pa.array(as_ids(ids))
         keep &= columns["pre"].isin(ids) | columns["post"].isin(ids)
     if rois is not None:
         rois = [rois] if isinstance(rois, str) else list(rois)
@@ -84,14 +88,14 @@ def read_edges(
         columns["roi"] = pads.field(found["roi"]).cast(pa.string())
 
     edges = data.to_table(columns=columns, filter=keep)
-    if found["roi"]:
-        keys = [c for c in columns if c != "weight"]
-        edges = edges.group_by(keys).aggregate([("weight", "sum")])
-        edges = edges.rename_columns([*keys, "weight"]).select(list(columns))
     if pc.any(pc.is_null(edges["weight"], nan_is_null=True)).as_py():
         raise ValueError(f"{what} has connections without a {found['weight']}.")
     if len(edges) and pc.min(edges["weight"]).as_py() < 0:
         raise ValueError(f"{what} has connections with a negative number of synapses.")
+    if found["roi"]:
+        keys = [c for c in columns if c != "weight"]
+        edges = edges.group_by(keys).aggregate([("weight", "sum")])
+        edges = edges.rename_columns([*keys, "weight"]).select(list(columns))
     # As in connecto. Estimates, such as of synapses that were missed, can have decimals.
     if pa.types.is_integer(edges.schema.field("weight").type):
         i = edges.schema.get_field_index("weight")

@@ -101,10 +101,10 @@ def align(
         raise ValueError("Some neurons are in several of the sets to align. Remove one of them.")
 
     if not mapped:
-        if none := [n.name for n in neurons if n.labels.empty]:
-            raise ValueError(f"There are no labels for {' and '.join(none)}, so nothing can match.")
         # Two sets of neurons from one dataset usually have the same
         labels = pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates()
+        if none := [d for d in datasets if not (labels.dataset == d).any()]:
+            raise ValueError(f"There are no labels for {' and '.join(none)}, so nothing can match.")
         mapping = (mapper or GraphMapper()).map(labels)
     else:
         mapping = pd.concat([as_labels(mapper, d) for d in datasets])

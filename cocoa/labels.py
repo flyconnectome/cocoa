@@ -15,8 +15,9 @@ A neuron's most specific label comes first.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import numpy as np
 import pandas as pd
+
+from .ids import with_ids
 
 __all__ = ["Recipe", "RECIPES", "make_labels"]
 
@@ -80,6 +81,7 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
         recipe: Which columns are labels.
         dataset: Name of the dataset, for the table.
     """
+    annotations = with_ids(annotations, f"annotations of {dataset}")
     found = recipe.find(annotations)
     if not found:
         raise ValueError(
@@ -93,24 +95,29 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
         for name, groups in _group_labels(annotations, recipe.groups).items():
             parts[f"unnamed {name}"] = groups
 
-    table = pd.DataFrame({"id": annotations["id"], **parts})
+    # Numbered, as any name could be that of a column
+    table = pd.DataFrame({"id": annotations["id"], **dict(enumerate(parts.values()))})
     table = table.melt("id", var_name="source", value_name="label").dropna(subset="label")
+    table["source"] = table.source.map(dict(enumerate(parts)))
     table["dataset"] = dataset
     table["vocabulary"] = table.source.map(vocabulary)
     table = _clean(table)
-    return table[~table.label.isin(recipe.too_coarse)].reset_index(drop=True)
+    coarse = [
+        label for label in table.label.unique()
+        if not recipe.too_coarse.isdisjoint([label, *split(label)])
+    ]
+    return table[~table.label.isin(coarse)].reset_index(drop=True)
 
 
-def as_ids(values, what: str) -> np.ndarray:
-    """IDs as whole numbers."""
-    values = np.asarray(values)
-    if values.dtype.kind == "f":
-        # A table with missing IDs has decimals, too
-        raise TypeError(
-            f"{what} must be whole numbers, as decimals cannot hold large ones exactly. Read them "
-            'as "Int64" if some are missing.'
-        )
-    return values.astype(np.int64)
+def split(label: str) -> list[str]:
+    """The parts of a compound label: "PS008" and "PS009" for "PS008,PS009".
+
+    Not everything with a comma is one: "(M_adPNm4,M_adPNm5)b", "CB.FB3,4A9" and "P1_17a,b".
+    """
+    parts = [p.strip() for p in label.split(",") if p.strip()]
+    if label.startswith(("(", "CB.")) or any(len(p) == 1 for p in parts):
+        return []
+    return parts
 
 
 def _clean(table):
@@ -151,14 +158,14 @@ def as_labels(labels, dataset: str) -> pd.DataFrame:
     """A table of labels from whatever a user has: a table, or a dictionary by neuron."""
     if isinstance(labels, (Mapping, pd.Series)):
         labels = pd.Series(labels, dtype=object).rename_axis("id").reset_index(name="label")
-    if missing := {"id", "label"} - set(labels.columns):
-        raise ValueError(f"The labels of {dataset} have no column {' or '.join(sorted(missing))}.")
-    labels = labels.dropna(subset=["id", "label"])
+    if "label" not in labels:
+        raise ValueError(f"The labels of {dataset} have no column `label`.")
+    labels = with_ids(labels, f"labels of {dataset}").dropna(subset="label")
     if "dataset" in labels:
         labels = labels[labels.dataset == dataset]
         if labels.empty:
             raise ValueError(f"None of the labels are for the dataset {dataset!r}.")
-    labels = labels.assign(dataset=dataset, id=as_ids(labels.id, f"The IDs in labels of {dataset}"))
+    labels = labels.assign(dataset=dataset)
     for column, value in (("source", "user"), ("vocabulary", dataset)):
         if column not in labels:
             labels[column] = value

@@ -7,6 +7,8 @@ from collections.abc import Iterable, Mapping
 import networkx as nx
 import pandas as pd
 
+from .labels import split
+
 __all__ = ["GraphMapper"]
 
 
@@ -93,7 +95,7 @@ class GraphMapper:
         around = _as_list(around)
         labels = self._prepare(labels)
         neurons, G = self._graph(labels)
-        prefixes = labels.prefix.unique()
+        prefixes = {"", *labels.prefix}  # or as in the results of `map`
         found = {label: [p + label for p in prefixes if p + label in G] for label in around}
         if missing := [label for label, nodes in found.items() if not nodes]:
             raise ValueError(f"No neuron is labelled {', '.join(map(repr, missing))}.")
@@ -108,7 +110,7 @@ class GraphMapper:
     def _prepare(self, labels):
         """Without excluded labels, and with the vocabulary in front if only that may match."""
         labels = labels[~labels.label.isin(self.exclude)]
-        prefix = (labels.vocabulary + ":").where(labels.vocabulary.notna(), "")
+        prefix = (labels.vocabulary.astype(str) + ":").where(labels.vocabulary.notna(), "")
         labels = labels.assign(plain=labels.label, prefix=prefix if self.strict else "")
         labels["label"] = labels.prefix + labels.plain
         return labels
@@ -150,7 +152,7 @@ class GraphMapper:
             [
                 (prefix + label, prefix + part, n)
                 for (prefix, label), n in compound.items()
-                for part in _parts(label)
+                for part in split(label)
                 if part not in self.exclude
             ],
             columns=names,
@@ -165,12 +167,15 @@ class GraphMapper:
         return neurons[["dataset", "id", "group"]], G
 
     def _add_synonyms(self, G, prefixes):
+        def nodes(label):
+            """In any vocabulary, or a new one, as it can connect others that are labels."""
+            return [p + label for p in prefixes if p + label in G] or [label]
+
         for a, others in self.synonyms.items():
             for b in others:
-                # They are often from different vocabularies
-                for x, y in itertools.product(prefixes, prefixes):
-                    if x + a in G and y + b in G and not G.has_edge(x + a, y + b):
-                        G.add_edge(x + a, y + b, weight=0)
+                for x, y in itertools.product(nodes(a), nodes(b)):
+                    if not G.has_edge(x, y):
+                        G.add_edge(x, y, weight=0)
 
     def _without_dead_ends(self, G):
         """Only the labels that connect neurons of different datasets."""
@@ -191,24 +196,13 @@ class GraphMapper:
         labels = set(labels)
         if self.names == "all":
             # Without compound labels that say nothing new
-            known = {x for x in labels if x.count(",") and labels.issuperset(_parts(x) or [None])}
+            known = {x for x in labels if x.count(",") and labels.issuperset(split(x) or [None])}
             return "; ".join(sorted(labels - known))
         return min(labels, key=lambda x: (x.count(","), x))
 
 
 def _as_list(x) -> list:
     return [x] if isinstance(x, str) else list(x)
-
-
-def _parts(label: str) -> list[str]:
-    """The parts of a compound label: "PS008" and "PS009" for "PS008,PS009".
-
-    Not everything with a comma is one: "(M_adPNm4,M_adPNm5)b", "CB.FB3,4A9" and "P1_17a,b".
-    """
-    parts = [p.strip() for p in label.split(",") if p.strip()]
-    if label.startswith(("(", "CB.")) or any(len(p) == 1 for p in parts):
-        return []
-    return parts
 
 
 def _part(G, nodes) -> nx.Graph:
