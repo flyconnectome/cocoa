@@ -28,6 +28,7 @@ n.ids, n.edges, n.labels, n.annotations                        # what is known
 ```python
 p = cc.align(a, b)                          # one group per dataset
 p = cc.align(a, b, split_by="side")         # and side
+p = p.subset("side != 'center'")            # without neurons on the midline, before you make clusters
 p = cc.align(a)                             # a single dataset
 p = cc.align(a, b, mapper=table)            # your own shared labels: dataset, id, label
 
@@ -73,8 +74,10 @@ Neurons that no neighbours link are joined at an infinite height in the dendrogr
 them together. SciPy cannot draw that, so replace it first:
 
 ```python
-Z = p.dendrograms["connectivity"]
-scipy.cluster.hierarchy.dendrogram(np.where(np.isinf(Z), 2, Z))    # any number above all others
+Z = p.dendrograms["connectivity"].copy()
+linked = np.isfinite(Z[:, 2])
+Z[~linked, 2] = 1.1 * Z[linked, 2].max(initial=1)                  # above all others
+scipy.cluster.hierarchy.dendrogram(Z, truncate_mode="lastp", p=500)    # large ones can only be drawn in part
 ```
 
 ## Part of a project

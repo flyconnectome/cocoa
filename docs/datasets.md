@@ -7,7 +7,7 @@ used. For these, cocoa also knows which annotations are labels:
 |---|---|---|
 | `co.Hemibrain()` | types, also without their suffix: "FB4P_a" is a "FB4P", too | yes, between traced neurons |
 | `co.FlyWire()` | types, and names in hemibrain | yes, 276 MB |
-| `co.MaleCNS()` | types, names in FlyWire, hemibrain and MANC, and groups | yes, 1.1 GB |
+| `co.MaleCNS()` | types, names in FlyWire, hemibrain and MANC, and groups | yes, 1.2 GB |
 | `co.MANC()` | types and groups | no |
 | `co.BANC()` | types, and names in FlyWire, hemibrain, the male CNS and MANC | no |
 | `co.Aedes()` | types, names in FlyWire, and groups. For members of the project only | no |

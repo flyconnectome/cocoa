@@ -42,11 +42,14 @@ dataset.
 ## Documentation
 
 - [Getting started](https://flyconnectome.github.io/cocoa/)
+- [Code builder](https://flyconnectome.github.io/cocoa/builder/): choose datasets, neurons and results, and get the code
 - [Concepts](https://flyconnectome.github.io/cocoa/concepts/): how neurons are matched and clusters found
+- [How labels are aligned](https://flyconnectome.github.io/cocoa/aligning/): an interactive illustration
 - [Comparing connections](https://flyconnectome.github.io/cocoa/comparing/): which differences between two brains are unusual
 - [Datasets](https://flyconnectome.github.io/cocoa/datasets/)
 - [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)
+- [llms.txt](https://flyconnectome.github.io/cocoa/llms.txt): the documentation for coding agents. Give yours this link
 
 Notebooks with results are in [examples/](https://github.com/flyconnectome/cocoa/tree/main/examples):
 

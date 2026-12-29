@@ -27,6 +27,8 @@ jobs:
       - run: uv pip install -e ".[docs]"
       # --strict makes broken links an error
       - run: uv run --no-sync zensical build --clean --strict
+      # llms.txt and the pages as Markdown, for coding agents
+      - run: uv run --no-sync python scripts/make_llms.py site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

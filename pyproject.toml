@@ -21,7 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "connecto>=0.5.0",
+    "connecto>=0.5.1",
     "knnect>=0.1.0",
     "networkx>=3.2",
     "numpy>=1.24",
@@ -32,7 +32,7 @@ dependencies = [
 
 [project.optional-dependencies]
 flytable = ["connecto[flytable]"] # annotations that are only for members of the projects
-dev = ["pytest>=8.0", "ruff>=0.15"]
+dev = ["matplotlib>=3.8", "pytest>=8.0", "ruff>=0.15"]
 docs = ["zensical>=0.0.50", "mkdocstrings[python]>=1.0.6"]
 
 [project.urls]

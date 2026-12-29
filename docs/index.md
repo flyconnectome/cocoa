@@ -22,6 +22,8 @@ each dataset.
 
 ## Two datasets, one table
 
+The [code builder](builder.md) writes code like this for the datasets and neurons that you choose.
+
 This takes the FC1 neurons of the central complex from hemibrain and the male CNS:
 
 ```python
@@ -87,13 +89,18 @@ of the neurons. `show` serves the project to your own computer only, and nothing
 Further examples are in the
 [notebooks](https://github.com/flyconnectome/cocoa/tree/main/examples) of the repository.
 
+## Coding agents
+
+Give your coding agent the link <https://flyconnectome.github.io/cocoa/llms.txt>. It says how to use cocoa in
+short, and where to find these pages as Markdown.
+
 ## More neurons
 
 neuPrint is quick for up to a few thousand neurons. Beyond that, use the file with all connections
 that comes with the dataset. It is downloaded once:
 
 ```python
-mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")   # 1.1 GB
+mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")   # 1.2 GB
 ```
 
 The optic lobes of FlyWire and the male CNS, 167,000 neurons, take 3 minutes and 5 GB of memory
