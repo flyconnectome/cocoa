@@ -63,7 +63,7 @@ brain. A few differences alone cannot reach a small `q`, however large they are,
 rows of the table, too.
 
 In the central brains of FlyWire and the male CNS, 269,000 connections are strong enough to compare. About
-5,600 of these have `q < 0.1`.
+5,500 of these have `q < 0.1`.
 
 As a check, we compared the two sides of each brain, judged by those of the other: 3 to 7% of the connections
 have `p < 0.05`, close to the 5% to expect without differences. Between the two brains, it is 14%. None has
@@ -78,7 +78,7 @@ nearly three times as many synapses in the male CNS:
 
 | pre | post | FlyWire (left, right) | male CNS | ratio | fold |
 |---|---|---|---|---|---|
-| pC1a | pC1a | 173, 181 | 194, 193 | 0.85 | 0.24 |
+| pC1a | pC1a | 173, 181 | 194, 193 | 0.85 | 0.23 |
 
 This connection is about as strong in both brains, while most others of pC1a are stronger in the male. So it
 is weaker than expected. If a type changes that much, look at both numbers, and at the type as a whole.
@@ -91,8 +91,9 @@ is weaker than expected. If a type changes that much, look at both numbers, and 
 - Compare two pairs of groups if you can. A single one finds much less.
 - Connections need at least `min_synapses` (10) in both brains together, for every pair. So one that is
   strong on the left and nearly missing on the right of both brains is left out.
-- One dataset can have several times more synapses than the other. Beyond about five times, expect some
-  false findings, mostly if you compare only one pair.
+- One dataset can have several times more synapses than the other, but compare two pairs then. A single one
+  finds hardly any differences in this case, and those in one direction more easily.
+- With only one side of a brain, such as in hemibrain, compare a single pair. The same group cannot be in two.
 
 !!! warning "What a difference means"
 

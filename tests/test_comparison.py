@@ -6,6 +6,8 @@ import pytest
 
 import cocoa as cc
 
+from cocoa.labels import as_list
+
 X, Y = ["x_left", "x_right"], ["y_left", "y_right"]
 SIDES = [X, Y]
 
@@ -104,6 +106,10 @@ def test_connections_between_labels():
     for labels in ({1: "A", 2: "A", 3: "B"}, table):
         pd.testing.assert_frame_equal(cc.label_edges(e, labels), want, check_dtype=False)
     assert cc.label_edges(e.drop(columns="roi"), table).weight.tolist() == [7]
+    # The first label counts, and no connections are fine
+    twice = pd.concat([table.assign(label=None), table])
+    pd.testing.assert_frame_equal(cc.label_edges(e, twice), want, check_dtype=False)
+    assert list(cc.label_edges(e[:0], table)) == list(want)
     # Synapses in no neuropil count
     e.loc[2, "roi"] = None
     assert cc.label_edges(e, table).weight.tolist() == [3, 4]
@@ -209,7 +215,10 @@ def test_datasets_of_different_size(a, b):
     """The deviations must be as symmetric as those between two sides, or hundreds seem unusual."""
     w, _ = brains(0, more=4)
     d = cc.differences(w, a, b, baseline=SIDES)
-    assert 0.02 < (d.p < 0.05).mean() < 0.06 and (d.q < 0.1).sum() < 10
+    assert 0.015 < (d.p < 0.05).mean() < 0.06 and (d.q < 0.1).sum() < 5
+    assert d.expected.sum() == pytest.approx(d[as_list(b)].sum().sum(), rel=0.04)
+    if a in SIDES:  # a single pair is somewhat lopsided still
+        assert 0.35 < (d.fold[d.p < 0.01] > 1).mean() < 0.65
     w, changed = brains(0.1, more=4)
     found = cc.differences(w, X, Y, baseline=SIDES).query("q < 0.1")
     assert len(found) > 500 and (~pd.Series(changed, w.index).loc[found.index]).mean() < 0.12
@@ -233,6 +242,7 @@ def test_the_order_of_groups_does_not_depend_on_that_of_neurons():
 
 @pytest.mark.parametrize("change, error", [
     ({"b": ["y_left"]}, "as many groups in `a` as in `b`"),
+    ({"b": ["y_left", "y_left"]}, "Each group can only be in one of the pairs"),
     ({"b": ["y_left", "z"]}, "no group 'z'. There are: x_left"),
     ({"baseline": SIDES[:1]}, "To compare 2 pairs of groups, `baseline` needs at least as many"),
     ({"scale": "none"}, "must be types or total"),
@@ -313,8 +323,12 @@ def test_neuropils_that_the_target_does_not_have(draw):
     """Such as those outside of a dataset with a part of the brain. Nothing is left there."""
     target = pd.DataFrame({"roi": ["AL_R", "CA(R)"], "roipre": [10, 0], "totalpre": 10, "roipost": [5, 0], "totalpost": 10})
     e = edges()[lambda x: x.roi != "NotPrimary"]
-    for some in (target, {"AL_R": 0.5, "CA(R)": 0}):
+    for some in (target, target.assign(totalpre=[10, 0], totalpost=[10, 0]), {"AL_R": 0.5, "CA(R)": 0}):
         assert draw(e, target=some).set_index("post").weight[2] == pytest.approx(500, rel=0.15)
+    # The average is that of the neuropils it has
+    with pytest.warns(UserWarning, match="They get the average, 50%"):
+        left = draw(edges(), target={"AL_R": 0.5, "CA(R)": 0}).set_index("post").weight
+    assert left[2] == pytest.approx(1000, rel=0.15)
     # But it is unknown for synapses that are there
     with pytest.warns(UserWarning, match="33% of the synapses are in neuropils of unknown completeness"):
         assert cc.noise.upscale(e, target).weight.tolist() == [4000, 2000]

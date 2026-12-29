@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from scipy.sparse import coo_matrix, csr_matrix
+from scipy.special import beta, betainc
 from scipy.stats import false_discovery_control
 
 from .alignment import match
@@ -130,7 +131,7 @@ def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame)
     if isinstance(labels, pd.DataFrame):
         if "dataset" in labels and labels.dataset.nunique() > 1:
             raise ValueError("The labels are from several datasets, and IDs can be in more than one. Select one.")
-        labels = with_ids(labels, "labels").drop_duplicates("id").set_index("id").label
+        labels = with_ids(labels, "labels").dropna(subset="label").drop_duplicates("id").set_index("id").label
     labels = pd.Series(labels, dtype=object).astype("category")
     by = ["pre", "post", *(["roi"] if "roi" in edges else [])]
 
@@ -138,10 +139,10 @@ def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame)
         # Some synapses are in no neuropil
         return part.groupby(by, as_index=False, observed=True, dropna=False).weight.sum()
 
-    parts = [
-        add_up(part.assign(pre=part.pre.map(labels), post=part.post.map(labels)).dropna(subset=["pre", "post"]))
-        for part in slices(edges)
-    ]
+    def with_labels(part):
+        return part.assign(pre=part.pre.map(labels), post=part.post.map(labels)).dropna(subset=["pre", "post"])
+
+    parts = [add_up(with_labels(part)) for part in slices(edges)] or [with_labels(edges)]
     return add_up(pd.concat(parts)).astype({"pre": object, "post": object})
 
 
@@ -234,6 +235,8 @@ def differences(
             raise ValueError(f"There is no group {name!r}. There are: {', '.join(map(str, weights))}.")
     if len(a) != len(b):
         raise ValueError("Name as many groups in `a` as in `b`, as they are compared in pairs.")
+    if len({*a, *b}) < len(a) + len(b):
+        raise ValueError("Each group can only be in one of the pairs, as they must be independent. Use a single pair.")
     if len(baseline) < len(a):
         raise ValueError(f"To compare {len(a)} pairs of groups, `baseline` needs at least as many.")
     if scale not in ("types", "total"):
@@ -290,8 +293,9 @@ def _deviation(weights, a, b, scale) -> _Deviation:
     ratio = np.full(len(x), overall)
     if scale == "types":
         # A factor for each type, so that its connections have the expected strength on average.
-        # Strong ones vary more, and one that is different must not decide for all others.
-        weight = 1 / (1 + n / STRONG)
+        # Strong ones vary more, and one that is different must not decide for all others. Both groups
+        # say equally much about what is strong, or chance in the larger one would shift the factors.
+        weight = 1 / (1 + (x * np.sqrt(overall) + y / np.sqrt(overall)) / STRONG)
         pre, post = (weights.index.codes[weights.index.names.index(level)] for level in ("pre", "post"))
         X = csr_matrix((weight * x * overall, (pre, post)))
         sides = [(X, pre, post), (X.T.tocsr(), post, pre)]
@@ -306,10 +310,19 @@ def _deviation(weights, a, b, scale) -> _Deviation:
             usual = (expected @ factors[1 - k])[codes] - weight * x * overall * factors[1 - k][others]
             ratio = ratio * (rest + PRIOR) / (np.maximum(usual, 0) + PRIOR)
     share = ratio / (1 + ratio)
-    # The arcsine makes deviations in both directions equally common, also if one group should have most
-    # of the synapses. Otherwise, these could not be compared with those between two equal sides
-    z = 2 * np.sqrt(n + 0.5) * (np.arcsin(np.sqrt((y + 0.375) / (n + 0.75))) - np.arcsin(np.sqrt(share)))
+    z = np.sqrt(n) * (share * (1 - share)) ** 0.25 * (_stretch((y + 0.5) / (n + 1)) - _stretch(share))
     return _Deviation(n, 4 * n * share * (1 - share), z, ratio, overall)
+
+
+def _stretch(share):
+    """A scale for fractions on which large deviations in both directions are equally common.
+
+    Otherwise, two groups of which one has most of the synapses could not be compared with two equal
+    ones. This is the integral of (x (1 - x))^-0.75. With an exponent of -0.5, it would be the
+    arcsine, which is right if only chance matters, and with -1 the logarithm of the odds, which is
+    right if connections vary by some percentage. Here, both do.
+    """
+    return betainc(0.25, 0.25, share) * beta(0.25, 0.25)
 
 
 def _usual_spread(usual, min_synapses, per_class=500):

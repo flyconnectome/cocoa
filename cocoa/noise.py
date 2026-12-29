@@ -60,8 +60,9 @@ def thin(
         edges: Connections with the columns `pre`, `post` and `weight`, and `roi` if completeness
             differs between neuropils.
         seen: Which fraction of the synapses was found in this data. See `upscale`.
-        target: Which fraction is to be left. It can be 0 for some neuropils, which are then left out.
-            Neuropils that have less already stay as they are.
+        target: Which fraction is to be left. Neuropils that have less already stay as
+            they are. Those that are not named get the average, so give those that the other dataset
+            does not have a 0.
         n: How many times to draw. A single time if left out.
         seed: For the random numbers. The same seed gives the same result.
 
@@ -103,7 +104,7 @@ def sample(
             differs between neuropils. If only connections between types matter, add them up with
             `cocoa.label_edges` first. That is much faster, and just as exact.
         seen: Which fraction of the synapses was found in this data. See `upscale`.
-        target: Which fraction is found in the other reconstruction. Multiply it with the fraction of
+        target: Which fraction is found in the other reconstruction. See `thin`. Multiply it with the fraction of
             synapses that a detector finds, if that differs, too.
         false: Synapses to add that do not exist, as a fraction of those that are found. They are added
             to connections in proportion to their strength.
@@ -167,10 +168,10 @@ def _per_edge(edges, completeness, *, target=False) -> np.ndarray:
             def fraction(x):
                 return (x.roipre / x.totalpre) * (x.roipost / x.totalpost)
 
-            average, table = fraction(covered.sum()), fraction(table if target else covered)
+            average, table = fraction(covered.sum()), fraction(table).fillna(0) if target else fraction(covered)
         else:
             table = pd.Series(completeness, dtype=float)
-            average = table.mean()
+            average = table[table > 0].mean()
         table = table.groupby(_plain).first()
         # Such as "NotPrimary", for synapses that are in no neuropil
         codes, rois = pd.factorize(edges.roi)
