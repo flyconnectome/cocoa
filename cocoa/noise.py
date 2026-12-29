@@ -5,7 +5,7 @@
 - `upscale` gives the synapses to expect if none had been missed.
 
 To judge whether connections differ between two connectomes, use `cocoa.differences`. Synapses that
-were missed one by one explain only a small part of how much even the two sides of one brain differ.
+were missed one by one explain only part of how much even the two sides of one brain differ.
 """
 
 import re
@@ -40,8 +40,8 @@ def upscale(edges: pd.DataFrame, seen: Completeness) -> pd.DataFrame:
     Returns:
         A table with `pre`, `post` and `weight`, summed over neuropils. The weights have decimals.
     """
-    edges = edges.assign(weight=edges.weight / _per_edge(edges, seen))
-    return edges.groupby(["pre", "post"], as_index=False, observed=True).weight.sum()
+    weight = edges.weight / _per_edge(edges, seen)
+    return weight.groupby([edges.pre, edges.post], observed=True).sum().reset_index()
 
 
 def thin(
@@ -146,7 +146,7 @@ def _draw(edges, draw, n, seed) -> pd.DataFrame:
 def _per_edge(edges, completeness) -> np.ndarray:
     """The completeness of the neuropil of each connection."""
     if isinstance(completeness, (int, float)):
-        found = np.full(len(edges), float(completeness))
+        found = np.broadcast_to(float(completeness), len(edges))
     else:
         if "roi" not in edges:
             raise ValueError(

@@ -114,12 +114,12 @@ p.add("2hop", features=cc.two_hop(fish, keep=200))
 ## Compare connections
 
 ```python
-w = cc.type_connections(a, b, split_by="side")   # synapses, one column per group
-cc.agreement(w)                             # how often connections are found again, by strength
+w = cc.type_connections(a, b, split_by="side")  # synapses, one column per group
+cc.agreement(w)                                 # how often connections are found again, by strength
 
 A, B = ["a_left", "a_right"], ["b_left", "b_right"]
 d = cc.differences(w, A, B, baseline=[A, B])
-d[d.q < 0.1]                                # larger differences than between the sides of a brain
+d[d.q < 0.1]                                    # larger differences than between the sides of a brain
 
 fewer = cc.noise.thin(n.edges, target=0.5)      # half of the synapses
 cc.Neurons(ds, n.ids, edges=fewer)

@@ -45,8 +45,8 @@ def type_connections(
 
     Args:
         *neurons: Neurons of one or more datasets.
-        split_by: An annotation, such as "side", for a column per value. Neurons are counted by
-            the group of the postsynaptic one, wherever the other one is from. Midline neurons are
+        split_by: An annotation, such as "side", for a column per value. Connections are
+            counted by the group of the postsynaptic neuron, wherever the other one is from. Midline neurons are
             left out with "side", as they are on neither.
         across: Count connections from the other groups apart, such as from the other side of
             the brain. Datasets can define the side of a neuron differently, though, which then
@@ -146,7 +146,7 @@ def agreement(weights: pd.DataFrame, *, bins: list[float] | None = None) -> pd.D
 
     Returns:
         One row for each pair of groups and class of strength in the first one, `reference`. The
-        class is given as its largest number of synapses, `up_to`. `found` is the fraction of these
+        class is given as its largest number of synapses, `up_to`, which is infinite for the last one. `found` is the fraction of these
         connections that exist in `other`. `mean` and the quantiles are for their synapses there,
         where missing connections count as 0.
     """
@@ -185,10 +185,11 @@ def differences(
     ```
 
     With both sides of each brain, only differences that are there on both sides count. That finds
-    far more than one side alone, as mistakes in the data are rarely the same on both.
+    far more than one side alone, as mistakes in single neurons are rarely the same on both.
 
     What this finds are differences between these two brains, for whatever reason: sex, individual,
-    age, how the data was made, or mistakes in types that are the same on both sides.
+    age, how the data was made, or types that are defined differently. Two brains of the same sex may
+    well differ more than the two sides of one.
 
     Args:
         weights: From `type_connections`.
@@ -207,10 +208,12 @@ def differences(
 
             - the synapses in all groups
             - `ratio`: how many times stronger it is in `b`, if the groups had equally many synapses
-            - `expected`: the synapses in `b` to expect from those in `a`, given `scale`
+            - `expected`: the synapses to expect in all groups of `b` together, given `scale`
             - `fold`: how many times stronger it is than expected. With "types", this is relative to
               the other connections of its types: if a type doubles all but one of its connections,
-              that one has a `fold` of 0.5. Compare it with `ratio`
+              that one has a `fold` of 0.5. Compare it with `ratio`. Half a synapse is added to both
+              numbers, here and for `ratio`, so for connections that are missing in one brain,
+              the values only say "very large" or "very small"
             - `p`: the fraction of connections in the baseline that differ at least as much. It is 1 if
               one side is stronger and the other one weaker than expected
             - `q`: the largest fraction of false findings to expect among all rows up to this one. A few

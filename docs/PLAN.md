@@ -272,15 +272,17 @@ What was learned:
 - [ ] Assigning synapses of fragments to the nearest neuron (`PotentialConnectivityModel` in 0.3).
   Not started. It needs the positions of all synapses.
 
-What was learned, from the central brains of FlyWire and the male CNS (269,000 connections between types):
+What was learned, from the central brains of FlyWire and the male CNS (269,000 connections between types
+that are strong enough to compare):
 
-- Between the two sides of one brain, the variance of connections with 11 to 20 synapses is 3 times that
-  of chance, and 7 times for 100 to 300 synapses. A model of missing synapses alone calls most
-  connections different, also between the two sides.
+- Between the two sides of one brain, the variance of connections with 11 to 20 synapses (both sides
+  together) is 3 times that of chance, and 7 times for 100 to 300 synapses. A model of missing synapses
+  alone calls most connections different, also between the two sides.
 - Left and right are a fair yardstick across brains: judged by the other brain, 3 to 7% of the
-  differences between both sides are below p = 0.05, and 0.07 to 0.15% below 0.001.
+  differences between both sides are below p = 0.05, and 0.07 to 0.16% below 0.001.
 - One side alone singles out hardly any connection between the two brains (q < 0.1). Both sides
-  together single out about 4,700. For the two sides of one brain, judged by the other, it is none.
+  together single out about 4,700. For the two sides of one brain, judged by the other, it is none. That says
+  little, as it is a single pair as well: the share with p < 0.05 is the better check (14% between the brains).
 - An independent check with simulations found that strong connections decided too much what was expected for
   the others of a type: 17 to 25% of the findings were false instead of 10%. They now count less, and
   7 to 11% are false.
