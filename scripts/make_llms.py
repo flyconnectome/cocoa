@@ -23,6 +23,7 @@ PAGES = {
     "concepts.md": "How labels are matched between datasets, and how clusters are chosen.",
     "comparing.md": "How to find connections that differ between two brains, and how to simulate completeness.",
     "datasets.md": "What cocoa knows about each dataset, how to change it, and which have a file with all connections.",
+    "notebooks.md": "Links to notebooks with complete analyses and their results.",
     "recipes.md": "The whole interface in short examples. Read this one first.",
     "reference.md": "All functions and classes with their arguments.",
 }
@@ -30,7 +31,6 @@ OPTIONAL = {
     "builder.md": "For people: choose datasets and results in the browser, and get the code.",
     "aligning.md": "For people: an interactive illustration of how labels are matched.",
     "migration.md": "What to use instead of the functions of version 0.3.",
-    "PLAN.md": "How the library is developed, and what was learned. Not needed to use it.",
 }
 
 INTRO = """\
@@ -124,7 +124,6 @@ def main(site: Path):
     (site / "llms.txt").write_text(
         f"{intro}\n## Documentation\n\n{links(PAGES)}\n"
         f"- [Everything in one file]({url}llms-full.txt): All of the pages above.\n"
-        "- [Notebooks](https://github.com/flyconnectome/cocoa/tree/main/examples): Longer examples with results.\n"
         f"\n## Optional\n\n{links(OPTIONAL)}\n"
     )
     everything = [texts[file] for _, file in pages() if file in PAGES]

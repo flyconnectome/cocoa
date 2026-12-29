@@ -67,6 +67,8 @@ banc.edges.to_parquet("banc_dna0.parquet")
 banc = cc.Neurons(co.BANC(), "/DNa0.*", edges="banc_dna0.parquet")
 ```
 
+[This notebook](https://github.com/flyconnectome/cocoa/blob/main/examples/3_banc_malecns.ipynb) compares BANC with the male CNS.
+
 ## Datasets that cover different regions
 
 Only labels that occur in *all* datasets are shared. MANC contains the nerve cord and FlyWire the brain, so they only share

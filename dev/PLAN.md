@@ -34,7 +34,7 @@ computation (`knnect`, the new Rust library).
 ## Interface
 
 Neurons are chosen from datasets, aligned into a `Project`, and every further step stores a named
-result in it. [Examples](recipes.md) shows all of it.
+result in it. [Examples](../docs/recipes.md) shows all of it.
 
 Rules:
 

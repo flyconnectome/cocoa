@@ -84,7 +84,7 @@ p.save("fc1")    # saves the project as a folder
 neurons. `show` runs on your own computer and does not upload any data. `cc.open("fc1")` loads a saved project,
 including clusters that were edited in bigclust. `cc.show("fc1")` displays it.
 
-The [notebooks](https://github.com/flyconnectome/cocoa/tree/main/examples) contain further examples.
+The [notebooks](notebooks.md) show complete analyses with their results.
 
 ## Hemibrain
 
@@ -111,6 +111,7 @@ mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")   # 1.2
 ```
 
 Comparing the optic lobes of FlyWire and the male CNS (167,000 neurons) takes 3 minutes and 5 GB of memory on a laptop.
+[This notebook](https://github.com/flyconnectome/cocoa/blob/main/examples/2_malecns_flywire_optic_lobes.ipynb) shows how.
 
 The hemibrain file only contains connections between traced neurons. `cn_frac` is therefore higher than with neuPrint,
 which also counts connections to small fragments.

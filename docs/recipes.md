@@ -1,6 +1,8 @@
 # Examples
 
-Short examples for the full interface. They require these imports:
+Short examples for the full interface. The [notebooks](notebooks.md) show complete analyses.
+
+The examples require these imports:
 
 ```python
 import cocoa as cc

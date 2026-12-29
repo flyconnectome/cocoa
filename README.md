@@ -51,7 +51,7 @@ dataset.
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)
 - [llms.txt](https://flyconnectome.github.io/cocoa/llms.txt): documentation for coding agents
 
-Notebooks with results are in [examples/](https://github.com/flyconnectome/cocoa/tree/main/examples):
+The [notebooks](https://flyconnectome.github.io/cocoa/notebooks/) show complete analyses with their results:
 
 - [`0_flywire_hemibrain_FC1-3`](https://github.com/flyconnectome/cocoa/blob/main/examples/0_flywire_hemibrain_FC1-3.ipynb): a small group of neurons
 - [`1_malecns_flywire_mapping`](https://github.com/flyconnectome/cocoa/blob/main/examples/1_malecns_flywire_mapping.ipynb): which types of two datasets match

@@ -2,6 +2,7 @@
 
 Two connectomes always differ in the strength of their connections, even between the two hemispheres of one brain. This
 page explains how to count synapses between cell types, and how to find connections that differ more than expected.
+[This notebook](https://github.com/flyconnectome/cocoa/blob/main/examples/4_comparing_connections.ipynb) contains the full analysis with figures.
 
 ## Synapses between types
 

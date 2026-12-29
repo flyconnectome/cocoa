@@ -11,7 +11,8 @@ describes the method in words.</cocoa-align>
 The illustration uses the same algorithm as `cc.GraphMapper`, simplified to two datasets with one or two labels per
 neuron. [Concepts](concepts.md#finding-shared-labels) explains how to adjust it.
 
-To see the graph around a label in real data:
+[This notebook](https://github.com/flyconnectome/cocoa/blob/main/examples/1_malecns_flywire_mapping.ipynb) matches all cell types of the male CNS and FlyWire. To see the graph
+around a label in real data:
 
 ```python
 import cocoa as cc
