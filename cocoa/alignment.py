@@ -9,7 +9,7 @@ from scipy.sparse import vstack
 
 from .edges import count_partners
 from .features import by_direction
-from .labels import as_labels, with_own
+from .labels import as_labels
 from .mapping import GraphMapper
 from .neurons import Neurons
 from .project import Project
@@ -167,8 +167,8 @@ def _report(p):
 
 
 def _report_large_labels(mapper, mapping, neurons):
-    labels = with_own(pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates())
-    types = mapper._types_per_label(mapping, labels)
+    labels = pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates()
+    types = mapper._types_per_label(mapping, mapper._prepare(labels))  # without those that are excluded
     if len(large := types[types > MANY_TYPES]):
         some = ", ".join(f"{label} ({n:,} types)" for label, n in large.head(3).items())
         print(f"  {len(large):,} shared labels combine more than {MANY_TYPES} types of one dataset: {some}")

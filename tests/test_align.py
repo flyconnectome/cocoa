@@ -405,6 +405,9 @@ def test_large_shared_labels_are_shown(n, shown, capsys):
     a, b = (cc.Neurons(d, [1, 2], edges=edges, labels=table[table.dataset == d]) for d in "xy")
     cc.align(a, b)
     assert ("1 shared labels combine more than 10 types of one dataset: all (11 types)" in capsys.readouterr().out) == shown
+    # Labels that are excluded do not count
+    cc.align(a, b, mapper=GraphMapper(exclude=["/T1.*"]))
+    assert "combine more than" not in capsys.readouterr().out
 
 
 def test_the_left_side_of_the_hemibrain_is_reported():

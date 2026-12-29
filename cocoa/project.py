@@ -429,6 +429,10 @@ class Project:
         if size > max(len(self) / 3, 100):
             sizes = groups.value_counts()
             tiny = sizes[sizes < sizes.max() / 20]
+            # Not if there would be nothing left to compare, such as after removing a small dataset
+            rest = self.neurons[~groups.isin(tiny.index).to_numpy()]
+            if len(sizes) - len(tiny) < 2 or rest.dataset.nunique() < self.neurons.dataset.nunique():
+                tiny = tiny[:0]
             why = "".join(
                 f" This can be due to the group {name!r}, which has only {n:,} of the {len(self):,} neurons. To remove it, use "
                 f"`p.subset(\"{groups.name} != {name!r}\")`."
