@@ -61,7 +61,10 @@ function selection({ key, by, value }) {
     return ids.length ? `[${ids.join(", ")}]` : null
   }
   if (by === "superclass") return value in DATASETS[key].classes ? quote(`superclass:${value}`) : null
-  return by === "prefix" ? quote(`/${literal(value)}.*`) : quote(value)
+  // connecto reads "/..." as a pattern, "a:b" as the column a, and "123" as an ID
+  const special = value.startsWith("/") || value.includes(":") || /^\d+$/.test(value)
+  if (by === "prefix") return quote(`${value.includes(":") ? "type:" : ""}/${literal(value)}.*`)
+  return quote(special ? `type:/${literal(value)}$` : value)
 }
 
 /** The code, and what to keep in mind.
@@ -86,7 +89,7 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
     if (d.key === "mine") {
       lines.push(
         "# This compares all neurons in the table. Partners only count if they are in it, too",
-        `table = pd.read_csv("my_neurons.csv")  # with the columns id${sides ? ", type and side" : " and type"}`,
+        `table = pd.read_csv("my_neurons.csv")  # with the columns id${sides ? ", type and side (left, right or center)" : " and type"}`,
         `mine = cc.Neurons("mine", annotations=table, labels="type", edges="my_edges.csv")  # pre, post and weight`,
       )
       continue
@@ -114,7 +117,7 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
   lines.push(`p = cc.align(${names.join(", ")}${sides ? ', split_by="side"' : ""})`)
   if (sides) {
     lines.push("# Without neurons on the midline, which would be a group of their own",
-      `p = p.subset("side in ['left', 'right']")`)
+      `p = p.subset("side != 'center'")`)
   }
   if (known.length > 1 && !common.length) {
     notes.push("Some of these datasets are of the brain and others of the nerve cord. Types only count if all datasets " +
@@ -147,10 +150,10 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
       'Z = p.dendrograms["connectivity"].copy()',
       "linked = np.isfinite(Z[:, 2])",
       "Z[~linked, 2] = 1.1 * Z[linked, 2].max(initial=1)  # neurons that nothing links are joined at the top",
-      "fig, ax = plt.subplots()", "hierarchy.dendrogram(Z, ax=ax, no_labels=True)", 'fig.savefig("dendrogram.png")')
+      "fig, ax = plt.subplots()", 'hierarchy.dendrogram(Z, ax=ax, no_labels=True, truncate_mode="lastp", p=500)  # the top of large ones', 'fig.savefig("dendrogram.png")')
   }
   if (has("table")) lines.push("", "# One row per neuron", 'p.table().to_csv("neurons.csv", index=False)')
-  if (has("save")) lines.push("", '# Continue later with cc.open("my_project")', 'p.save("my_project")')
+  if (has("save")) lines.push("", '# Continue later with cc.open("my_project")', 'p.save("my_project")  # overwrite=True replaces an earlier one')
   if (has("show")) lines.push("", "# Look at the neurons and their shapes with bigclust, in the browser. This only works while Python",
     "# runs, so use a notebook, or start a script with `python -i`", "p.show()")
   if (has("map") || has("dendrogram")) notes.push("Drawing needs matplotlib: pip install matplotlib.")

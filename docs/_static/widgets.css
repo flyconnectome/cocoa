@@ -21,7 +21,9 @@ cocoa-align, cocoa-builder {
 .cocoa-steps { display: flex; flex-wrap: wrap; gap: .3rem; margin: .8rem 0; }
 .md-typeset .cocoa-steps button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
 [data-md-color-scheme="slate"] .cocoa-steps button[aria-pressed="true"] { color: #111; }
-.cocoa-text { min-height: 4.8em; max-width: 34rem; }
+/* Room for the longest text, so that the picture stays where it is */
+.cocoa-text { min-height: 6.6em; max-width: 34rem; }
+@media (max-width: 30rem) { .cocoa-text { min-height: 13em; } }
 
 .cocoa-picture { overflow-x: auto; }
 .cocoa-picture svg { width: 100%; min-width: 15rem; max-width: 32rem; height: auto; display: block; }
@@ -31,7 +33,7 @@ cocoa-align, cocoa-builder {
 .cocoa-picture line.cocoa-ignored { stroke: #d03b3b; stroke-width: 2.5; stroke-dasharray: 5 4; }
 .cocoa-picture :is(line, circle, text) { transition: opacity .2s; }
 .cocoa-picture line.cocoa-faded, .cocoa-faded :is(circle, text) { opacity: .25; }
-.cocoa-faded rect { stroke: var(--line); }
+.cocoa-label.cocoa-faded rect { stroke: var(--line); }
 .cocoa-neurons circle { fill: var(--blue); }
 .cocoa-malecns circle { fill: var(--orange); }
 .cocoa-picture .cocoa-neurons text { fill: #fff; font-weight: bold; }
@@ -44,8 +46,8 @@ cocoa-align, cocoa-builder {
 .cocoa-box3 { --box: #e0679a; } .cocoa-box4 { --box: #2a9fb8; } .cocoa-box5 { --box: #8a8f98; }
 
 .cocoa-editor { overflow-x: auto; }
-.cocoa-editor td { padding: .15rem .3rem; }
-.cocoa-editor input { width: 9rem; }
+.md-typeset .cocoa-editor table:not([class]) :is(th, td) { padding: .15rem .3rem; }
+.cocoa-editor input { width: 7rem; }
 .cocoa-editor input[type="number"] { width: 4rem; }
 
 cocoa-builder fieldset { border: 1px solid var(--line); border-radius: .3rem; margin: 0 0 .8rem; padding: .6rem .8rem; }

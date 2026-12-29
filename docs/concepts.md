@@ -92,6 +92,9 @@ The mapping can be used again, which saves the few seconds that it takes:
 
 By default, neurons are grouped by dataset. `split_by="side"` also separates left from right, so
 that the two sides of a brain can be compared, too. This does not change labels or features.
+Neurons on the midline are then a group of their own, usually a very small one. As clusters should have neurons of
+all groups, that can keep them from being split. Leave these neurons out first:
+`p = p.subset("side != 'center'")`.
 
 Groups matter for two things:
 

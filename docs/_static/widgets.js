@@ -18,6 +18,14 @@ const h = (tag, settings, ...children) => make(t => document.createElement(t), t
 const svg = (tag, settings, ...children) =>
   make(t => document.createElementNS("http://www.w3.org/2000/svg", t), tag, settings, children)
 
+/** Rebuild a part, and return to the control in the same place, for those who use the keyboard. */
+function keepFocus(root, rebuild) {
+  const all = () => [...root.querySelectorAll("button, select, input, summary")]
+  const at = all().indexOf(document.activeElement)
+  rebuild()
+  if (at >= 0) all()[Math.min(at, all().length - 1)]?.focus()
+}
+
 function choice(options, value, change, label) {
   const node = h("select", { onchange: e => change(e.target.value), "aria-label": label },
     options.map(([v, text]) => h("option", { value: v }, text)))
@@ -81,8 +89,12 @@ class Align extends HTMLElement {
     this.load()
   }
 
+  fresh() {
+    return EXAMPLES[this.example].map(r => ({ ...r }))
+  }
+
   load() {
-    this.rows = EXAMPLES[this.example].map(r => ({ ...r }))
+    this.rows = this.fresh()
     this.build()
   }
 
@@ -97,7 +109,7 @@ class Align extends HTMLElement {
       h("div", { class: "cocoa-row" },
         h("label", {}, "Example ", choice(Object.keys(EXAMPLES).map(x => [x, x]), this.example, x => {
           this.example = x
-          this.load()
+          keepFocus(this, () => this.load())
         })),
         h("label", {}, "Ignore names rarer than ", h("input", {
           type: "range", min: 0, max: 20, value: this.minShare * 100, "aria-label": "Ignore names rarer than",
@@ -122,20 +134,30 @@ class Align extends HTMLElement {
       cell(row, "type", { "aria-label": "Type" }),
       cell(row, "other", { "aria-label": "Name in the other dataset", placeholder: "none" }),
       h("td", {}, h("button", { type: "button", title: "Remove", "aria-label": "Remove these neurons",
-        onclick: () => { this.rows.splice(i, 1); this.edited() } }, "×"))))
+        onclick: () => {
+          this.rows.splice(i, 1)
+          this.edited()
+          const next = this.table.querySelectorAll("tbody button")[i] ?? this.table.querySelector(":scope > button")
+          next.focus()
+        } }, "×"))))
     this.table = h("div", { class: "cocoa-editor" },
       h("table", {},
         h("thead", {}, h("tr", {}, ["Dataset", "Neurons", "Type", "Name in the other dataset", ""].map(x => h("th", {}, x)))),
         h("tbody", {}, lines)),
       h("button", { type: "button", onclick: () => { this.rows.push(mcns(1, "New")); this.edited() } }, "Add neurons"),
-      " ", h("button", { type: "button", onclick: () => this.load() }, "Start again"))
+      " ", h("button", { type: "button", onclick: () => {
+        this.rows = this.fresh()
+        this.edited()
+      } }, "Start again"))
     return this.table
   }
 
   edited() {
     const old = this.table
-    old.replaceWith(this.editor())
-    this.update()
+    keepFocus(this, () => {
+      old.replaceWith(this.editor())
+      this.update()
+    })
   }
 
   update() {
@@ -258,6 +280,10 @@ class Builder extends HTMLElement {
   }
 
   build() {
+    keepFocus(this, () => this.rebuild())
+  }
+
+  rebuild() {
     const { DATASETS } = globalThis.cocoaBuilder
     const free = Object.keys(DATASETS).filter(k => !this.datasets.some(d => d.key === k))
     const tick = (text, on, change, type = "checkbox", name = null) => h("label", { class: "cocoa-tick" },

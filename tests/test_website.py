@@ -171,6 +171,12 @@ def test_choices_of_neurons():
     assert ast.literal_eval(text) == '"); import os #\\'
     (text,), _ = call(by="prefix", value="(PS1.a")
     assert re.fullmatch(ast.literal_eval(text)[1:], "(PS1.a,b)") and not re.match(ast.literal_eval(text)[1:], "(PS1xa")
+    # connecto would read these as a pattern, a column and an ID
+    for by, value, want in (
+        ("type", "/KC", "type://KC$"), ("type", "auto:X", "type:/auto:X$"), ("type", "123", "type:/123$"),
+        ("prefix", "/KC", "//KC.*"), ("prefix", "auto:X", "type:/auto:X.*"), ("prefix", "123", "/123.*"),
+    ):
+        assert call(by=by, value=value) == ([repr(want)], {})
     assert call(by="type", value="") == ([], {}) and call(by="ids", value="DNa01") == ([], {})
     assert call(by="ids", value="[007, FC1, 8]") == (["[7, 8]"], {})
 

@@ -47,9 +47,17 @@ What to know before writing code:
   `co.MaleCNS()`, `co.MANC()` or `co.BANC()`. They need a login, which only the user can set up:
   https://schlegelp.github.io/connecto/get-started/credentials/
 - Choose neurons by a type ("FC1A"), a pattern that starts with a slash ("/FC1.*"), an annotation
-  ("superclass:descending", with values that differ between datasets), or a list of IDs.
+  ("superclass:descending"), or a list of IDs. Patterns match from the start of a name: "/DNa01" also finds "DNa010",
+  and "/DNa01$" does not.
+- Annotations have other values in each dataset, so look them up instead of guessing:
+  `co.MaleCNS().annotations.get().superclass.value_counts()`.
 - For more than a few thousand neurons, use `cc.Neurons(..., edges="file")`, where the dataset has such a file.
-- Results are in `Project`. Its steps can be chained, and missing ones are made with default settings.
+- Results are in `Project`. Its steps change the project and return it, so they can be chained. Missing ones are made
+  with default settings. `subset` returns a new project without results.
+- `cluster()` needs at least two groups (datasets, or sides). With one, use `cluster(n=...)` or `cluster(height=...)`.
+- With `split_by="side"`, neurons on the midline are a group of their own, which can keep `cluster()` from splitting
+  anything. Leave them out first: `p = p.subset("side != 'center'")`.
+- `save` refuses a folder that has a project already, unless you pass `overwrite=True`.
 - `Project.distances()` is for up to 10,000 neurons. Nothing else needs all distances.
 
 ```python
@@ -59,6 +67,7 @@ import connecto as co
 hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
 mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
 p = cc.align(hb, mcns, split_by="side")    # finds labels that both share, and counts synapses with them
+p = p.subset("side != 'center'")          # without neurons on the midline
 p.embed().cluster()                        # a map, and clusters with neurons of all groups
 p.table()                                  # pandas, one row per neuron
 p.save("folder")                           # or p.show() in a notebook: it opens the browser while Python runs
