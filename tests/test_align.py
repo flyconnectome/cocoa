@@ -745,7 +745,7 @@ def test_a_dataset_without_labels():
 
 
 def test_mistakes_when_aligning():
-    with pytest.raises(ValueError, match="nothing to align"):
+    with pytest.raises(ValueError, match="nothing to compare"):
         cc.align()
     with pytest.raises(TypeError, match="got str"):
         cc.align("hemibrain")

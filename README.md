@@ -43,6 +43,7 @@ dataset.
 
 - [Getting started](https://flyconnectome.github.io/cocoa/)
 - [Concepts](https://flyconnectome.github.io/cocoa/concepts/): how neurons are matched and clusters found
+- [Comparing connections](https://flyconnectome.github.io/cocoa/comparing/): which differences between two brains are unusual
 - [Datasets](https://flyconnectome.github.io/cocoa/datasets/)
 - [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)
@@ -53,6 +54,7 @@ Notebooks with results are in [examples/](https://github.com/flyconnectome/cocoa
 - [`1_malecns_flywire_mapping`](https://github.com/flyconnectome/cocoa/blob/main/examples/1_malecns_flywire_mapping.ipynb): which types of two datasets match
 - [`2_malecns_flywire_optic_lobes`](https://github.com/flyconnectome/cocoa/blob/main/examples/2_malecns_flywire_optic_lobes.ipynb): 167,000 neurons
 - [`3_banc_malecns`](https://github.com/flyconnectome/cocoa/blob/main/examples/3_banc_malecns.ipynb): a dataset that is still being annotated
+- [`4_comparing_connections`](https://github.com/flyconnectome/cocoa/blob/main/examples/4_comparing_connections.ipynb): which connections differ between FlyWire and the male CNS
 
 ## Development
 

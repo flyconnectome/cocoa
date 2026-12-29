@@ -36,34 +36,8 @@ def align(
             result: a table with the `label` of each neuron, by `dataset` and `id`.
         verbose: Say how well it went.
     """
-    if not neurons:
-        raise ValueError("There is nothing to align. Pass at least one `cc.Neurons(...)`.")
-    if wrong := [type(n).__name__ for n in neurons if not isinstance(n, Neurons)]:
-        raise TypeError(f"Expected `cc.Neurons(...)`, got {', '.join(wrong)}.")
-    datasets = list(dict.fromkeys(n.dataset for n in neurons))
-
-    if mapper is None:
-        mapper = GraphMapper()
-    mapped = not isinstance(mapper, GraphMapper)
-    tables = [_table(n, split_by, mapped) for n in neurons]
-    table = pd.concat(tables, ignore_index=True)
-    if table.duplicated(["dataset", "id"]).any():
-        raise ValueError("Some neurons are in several of the sets to align. Remove one of them.")
-
-    if not mapped:
-        # Two sets of neurons from one dataset usually have the same
-        labels = pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates()
-        if none := [d for d in datasets if not (labels.dataset == d).any()]:
-            raise ValueError(f"There are no labels for {' and '.join(none)}, so nothing can match.")
-        mapping = mapper.map(labels)
-    else:
-        mapping = pd.concat([as_labels(mapper, d) for d in datasets])
-        mapping = mapping[["dataset", "id", "label"]].drop_duplicates(["dataset", "id"])
-    if mapping.empty:
-        raise ValueError(
-            f"No label is shared by {' and '.join(datasets)}. `Neurons.labels` shows what each "
-            "of them has."
-        )
+    table, tables, mapping, mapper = match(neurons, split_by, mapper)
+    datasets = list(dict.fromkeys(table.dataset))
 
     codes, names = pd.factorize(mapping.label, sort=True)
     blocks, totals = [], []
@@ -89,11 +63,46 @@ def align(
         info={"neuroglancer": {"source": meshes}} if meshes else {},
         verbose=verbose,
     )
-    how = "a mapping of your own" if mapped else dict(vars(mapper))
+    how = dict(vars(mapper)) if isinstance(mapper, GraphMapper) else "a mapping of your own"
     p._did("align", "connectivity", datasets=datasets, split_by=split_by, mapper=how)
     if verbose:
         _report(p)
     return p
+
+
+def match(neurons, split_by, mapper):
+    """What is known of the neurons, together and for each set, and the labels that datasets share."""
+    if not neurons:
+        raise ValueError("There is nothing to compare. Pass at least one `cc.Neurons(...)`.")
+    if wrong := [type(n).__name__ for n in neurons if not isinstance(n, Neurons)]:
+        raise TypeError(f"Expected `cc.Neurons(...)`, got {', '.join(wrong)}.")
+    datasets = list(dict.fromkeys(n.dataset for n in neurons))
+
+    if mapper is None:
+        mapper = GraphMapper()
+    mapped = not isinstance(mapper, GraphMapper)
+    tables = []
+    for n in neurons:  # not in a comprehension, which would be one more level for warnings before Python 3.12
+        tables.append(_table(n, split_by, mapped))
+    table = pd.concat(tables, ignore_index=True)
+    if table.duplicated(["dataset", "id"]).any():
+        raise ValueError("Some neurons are in several of the sets of neurons. Remove one of them.")
+
+    if not mapped:
+        # Two sets of neurons from one dataset usually have the same
+        labels = pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates()
+        if none := [d for d in datasets if not (labels.dataset == d).any()]:
+            raise ValueError(f"There are no labels for {' and '.join(none)}, so nothing can match.")
+        mapping = mapper.map(labels)
+    else:
+        mapping = pd.concat([as_labels(mapper, d) for d in datasets])
+        mapping = mapping[["dataset", "id", "label"]].drop_duplicates(["dataset", "id"])
+    if mapping.empty:
+        raise ValueError(
+            f"No label is shared by {' and '.join(datasets)}. `Neurons.labels` shows what each "
+            "of them has."
+        )
+    return table, tables, mapping, mapper
 
 
 def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
@@ -107,7 +116,7 @@ def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
             if split_by is not None or not (mapped or neurons._recipe is None):
                 raise
             # Good to have, but not needed if labels are the user's
-            warnings.warn(f"There are no annotations for {neurons.name!r}, as this failed: {e}", stacklevel=3)
+            warnings.warn(f"There are no annotations for {neurons.name!r}, as this failed: {e}", stacklevel=4)
     if not mapped or ((known is not None or neurons._recipe is None) and neurons._has_labels):
         labels = neurons.labels[neurons.labels.id.isin(neurons.ids)]
         table["label"] = _of(table.id, labels).label
@@ -128,7 +137,7 @@ def _table(neurons: Neurons, split_by, mapped: bool) -> pd.DataFrame:
         warnings.warn(
             f"Leaving out {missing.sum():,} of {len(table):,} neurons in {neurons.name!r} "
             f"without a {split_by}.",
-            stacklevel=3,
+            stacklevel=4,
         )
     table["group"] = f"{neurons.name}_" + values.astype(str)
     return table[~missing]
