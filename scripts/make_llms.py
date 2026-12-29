@@ -57,6 +57,8 @@ What to know before writing code:
 - `cluster()` needs at least two groups (datasets, or sides). With one, use `cluster(n=...)` or `cluster(height=...)`.
 - With `split_by="side"`, neurons on the midline are a group of their own, which can keep `cluster()` from splitting
   anything. Leave them out first: `p = p.subset("side != 'center'")`.
+- For hemibrain, use only the right side unless the user asks for both, because the left hemisphere is
+mostly missing: `cc.Neurons(ds, ds.ids("/FC1.*", side="right"))`.
 - `save` refuses a folder that has a project already, unless you pass `overwrite=True`.
 - `Project.distances()` is for up to 10,000 neurons. Nothing else needs all distances.
 
@@ -64,11 +66,11 @@ What to know before writing code:
 import cocoa as cc
 import connecto as co
 
-hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
+fw = cc.Neurons(co.FlyWire(), "/FC1.*")
 mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
-p = cc.align(hb, mcns, split_by="side")    # finds labels that both share, and counts synapses with them
-p = p.subset("side != 'center'")          # without neurons on the midline
-p.embed().cluster()                        # a map, and clusters with neurons of all groups
+p = cc.align(fw, mcns, split_by="side")    # finds shared labels, and counts each neuron's synapses with them
+p = p.subset("side != 'center'")           # remove midline neurons
+p.embed().cluster()                        # UMAP embedding, and clusters with neurons from all groups
 p.table()                                  # pandas, one row per neuron
 p.save("folder")                           # or p.show() in a notebook: it opens the browser while Python runs
 ```

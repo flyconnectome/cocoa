@@ -108,7 +108,7 @@ def tables(dataset, sides=True):
 
 
 ALL = ["clusters", "map", "dendrogram", "table", "save", "show"]
-FC1 = [{"key": k, "by": "prefix", "value": "FC1", "file": False} for k in ("hemibrain", "malecns")]
+FC1 = [{"key": k, "by": "prefix", "value": "FC1", "file": False} for k in ("flywire", "malecns")]
 MINE = {"key": "mine", "by": "prefix", "value": ""}
 
 
@@ -141,7 +141,7 @@ def test_written_code_runs(choices, files, tmp_path, monkeypatch):
 
     monkeypatch.setattr(cc, "Neurons", neurons)
     monkeypatch.setattr("cocoa.viewer.show_project", lambda p, **_: shown.append(p))
-    monkeypatch.setitem(sys.modules, "connecto", SimpleNamespace(Hemibrain=lambda: "hemibrain", MaleCNS=lambda: "malecns"))
+    monkeypatch.setitem(sys.modules, "connecto", SimpleNamespace(FlyWire=lambda: "flywire", MaleCNS=lambda: "malecns"))
     result = {}
     exec(write_code(**choices)["code"], result)
     p, outputs = result["p"], choices["outputs"]
@@ -171,6 +171,10 @@ def test_choices_of_neurons():
     assert ast.literal_eval(text) == '"); import os #\\'
     (text,), _ = call(by="prefix", value="(PS1.a")
     assert re.fullmatch(ast.literal_eval(text)[1:], "(PS1.a,b)") and not re.match(ast.literal_eval(text)[1:], "(PS1xa")
+    # Only the right side of the hemibrain, unless IDs are given
+    assert call("hemibrain", by="prefix", value="FC1") == (["co.Hemibrain().ids('/FC1.*', side='right')"], {})
+    assert call("hemibrain", by="type", value="", file=True) == (["co.Hemibrain().ids(side='right')"], {"edges": "'file'"})
+    assert call("hemibrain", by="ids", value="1") == (["[1]"], {})
     # connecto would read these as a pattern, a column and an ID
     for by, value, want in (
         ("type", "/KC", "type://KC$"), ("type", "auto:X", "type:/auto:X$"), ("type", "123", "type:/123$"),
@@ -187,12 +191,14 @@ def test_advice():
         return " ".join(write_code(datasets=[{"by": "type", "value": "A", **d} for d in datasets], **choices)["notes"])
 
     big = {"by": "superclass", "value": "ol_intrinsic"}
-    assert "Use the file" in notes({"key": "malecns", **big}) and "many" not in notes({"key": "malecns", **big, "file": True})
-    assert "brain and others of the nerve cord" in notes({"key": "manc"}, {"key": "flywire"}, {"key": "malecns"})
+    assert "much faster" in notes({"key": "malecns", **big}) and "many" not in notes({"key": "malecns", **big, "file": True})
+    assert "combines brain and nerve cord" in notes({"key": "manc"}, {"key": "flywire"}, {"key": "malecns"})
     assert "nerve cord" not in notes({"key": "manc"}, {"key": "malecns"})
-    assert "nothing to balance" in notes({"key": "manc"}, outputs=["clusters"])
-    assert "left out: DNa01." in notes({"key": "manc", "by": "ids", "value": "DNa01, 3"})
-    assert "Say which neurons" in notes({"key": "manc", "value": ""})
+    assert "at least two groups" in notes({"key": "manc"}, outputs=["clusters"])
+    assert "at least two groups" in notes({"key": "hemibrain"}, outputs=["clusters"], sides=True)
+    assert "at least two groups" not in notes({"key": "manc"}, outputs=["clusters"], sides=True)
+    assert "not IDs (MANC): DNa01." in notes({"key": "manc", "by": "ids", "value": "DNa01, 3"})
+    assert "No neurons selected" in notes({"key": "manc", "value": ""})
     assert "Add a dataset" in notes()
 
 

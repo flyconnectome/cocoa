@@ -10,7 +10,7 @@ import pandas as pd
 
 from scipy.sparse import coo_matrix, csr_matrix
 from scipy.special import beta, betainc
-from scipy.stats import false_discovery_control
+from scipy.stats import false_discovery_control, t as t_distribution
 
 from .alignment import match
 from .edges import slices
@@ -19,7 +19,7 @@ from .labels import as_list
 from .mapping import GraphMapper
 from .neurons import Neurons
 
-__all__ = ["agreement", "differences", "label_edges", "type_connections"]
+__all__ = ["agreement", "differences", "label_edges", "t_test", "type_connections"]
 
 # Types with few synapses count as much as this many with the ratio of the whole datasets
 PRIOR = 50
@@ -34,26 +34,26 @@ def type_connections(
     mapper: GraphMapper | pd.DataFrame | None = None,
     verbose: bool = True,
 ) -> pd.DataFrame:
-    """Count the synapses between types, side by side for several connectomes.
+    """Count the synapses between cell types in one or more connectomes.
 
     ```python
     w = cc.type_connections(fw, mcns, split_by="side")
     w.loc[("vLN27", "DM4_adPN")]
     ```
 
-    Only connections between the given neurons count, so choose the same parts of the brain in all
-    datasets, and all neurons of these.
+    Only connections between the given neurons are counted. Select all neurons of the same brain regions in
+    each dataset.
 
     Args:
         *neurons: Neurons of one or more datasets.
-        split_by: An annotation, such as "side", for a column per value. Connections are
-            counted by the group of the postsynaptic neuron, wherever the other one is from. Midline neurons are
-            left out with "side", as they are on neither.
-        across: Count connections from the other groups apart, such as from the other side of
-            the brain. Datasets can define the side of a neuron differently, though, which then
-            looks like a difference in connections.
-        mapper: How to find the types that datasets share. See `align`.
-        verbose: Say how many synapses are covered.
+        split_by: An annotation field, such as "side". There is one column for each of its values.
+            Connections are assigned to the group of the postsynaptic neuron. Midline neurons are excluded
+            if this is "side".
+        across: Count connections within and between groups separately, for example those from the other
+            side of the brain. Datasets can define the side of a neuron in different ways, which can cause
+            apparent differences.
+        mapper: How to find shared types. See `align`.
+        verbose: Print how many synapses are covered.
 
     Returns:
         A table with one row per connection between two types, `pre` and `post`, that exists in at
@@ -113,7 +113,7 @@ def type_connections(
 
 
 def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame) -> pd.DataFrame:
-    """Add up connections between neurons to connections between their labels.
+    """Sum up connections between neurons to connections between their labels.
 
     ```python
     mapping = cc.GraphMapper().map(pd.concat([mcns.labels, fw.labels]))
@@ -121,9 +121,9 @@ def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame)
     ```
 
     Args:
-        edges: Connections with the columns `pre`, `post` and `weight`, and maybe `roi`, which is kept.
+        edges: Connections with the columns `pre`, `post` and `weight`. An optional column `roi` is kept.
         labels: The label of each neuron: a dictionary, or a table with the columns `id` and
-            `label`. Connections with other neurons are left out.
+            `label`. Connections with other neurons are removed.
 
     Returns:
         A table with the same columns, in which `pre` and `post` are labels.
@@ -147,17 +147,19 @@ def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame)
 
 
 def agreement(weights: pd.DataFrame, *, bins: list[float] | None = None) -> pd.DataFrame:
-    """How often a connection of a given strength is found again, and how strong it is there.
+    """Calculate how often a connection of a given strength exists in another group, and its strength
+    there.
 
     Args:
         weights: From `type_connections`.
-        bins: Limits of the classes of strength. By default 1, 2, 3, 4, 5, 10, 20, 50 and 100.
+        bins: Upper limits of the bins for connection strength. By default 1, 2, 3, 4, 5, 10, 20, 50 and
+        100.
 
     Returns:
-        One row for each pair of groups and class of strength in the first one, `reference`. The
-        class is given as its largest number of synapses, `up_to`, which is infinite for the last one. `found` is the fraction of these
-        connections that exist in `other`. `mean` and the quantiles are for their synapses there,
-        where missing connections count as 0.
+        One row per pair of groups (`reference` and `other`) and bin. `up_to` is the upper limit of the bin
+        for the strength in `reference`, and is infinite for the last bin. `found` is the fraction of these
+        connections that exist in `other`. `mean` and the quantiles describe their synapse counts in
+        `other`. Missing connections count as 0.
     """
     limits = [0, *(bins or [1, 2, 3, 4, 5, 10, 20, 50, 100]), np.inf]
     parts = {}
@@ -182,10 +184,11 @@ def differences(
     scale: str = "types",
     min_synapses: int = 10,
 ) -> pd.DataFrame:
-    """Which connections differ more than expected, judged by groups that should be the same.
+    """Find connections that differ more than expected from the variability between similar groups.
 
-    Even the two sides of one brain differ much more than chance alone would explain. So each
-    difference is compared with those between two such groups, for connections of similar strength.
+    The two sides of one brain differ more than expected from counting statistics. This function uses their
+    variability as a baseline: it compares each difference with those between left and right, for
+    connections of similar strength.
 
     ```python
     fw, mcns = ["flywire_left", "flywire_right"], ["malecns_left", "malecns_right"]
@@ -193,46 +196,44 @@ def differences(
     d[d.q < 0.1]
     ```
 
-    With both sides of each brain, only differences that are there on both sides count. That finds
-    far more than one side alone, as mistakes in single neurons are rarely the same on both.
+    If you compare both sides of each brain, a difference has to be present on both sides. This has more
+    statistical power than comparing one side, because reconstruction errors in single neurons rarely affect
+    both sides in the same way.
 
-    What this finds are differences between these two brains, for whatever reason: sex, individual,
-    age, how the data was made, or types that are defined differently. Two brains of the same sex may
-    well differ more than the two sides of one.
+    Differences between two brains can have several causes, such as sex, individual, age, data acquisition
+    or different definitions of cell types. Two brains of the same sex may also differ more than the two
+    sides of one brain.
 
     Args:
         weights: From `type_connections`.
-        a: The first group, as the name of a column, or several that are to agree.
-        b: The groups to compare them with, in the same order.
-        baseline: Pairs of groups that should be the same. Use both sides of each of the brains that
-            are compared, as some brains are more symmetric than others.
-        scale: What to expect if a connection is the same in both. "types" accounts for how many
-            synapses its two types have with others, which differs with the completeness of a
-            dataset and with the number of neurons. "total" only does so for whole groups.
-        min_synapses: Leave out connections with fewer than this in `a` and `b` together, in any
-            of the pairs.
+        a: The first group (name of a column), or several groups, such as both sides of a brain.
+        b: The groups to compare with `a`, in the same order.
+        baseline: Pairs of groups without real differences. Use the two sides of each of the compared
+            brains, because some datasets are more symmetric than others.
+        scale: How to calculate the expected strength. "types" uses the other connections of both types,
+            which corrects for differences in completeness and in the number of neurons. "total" only
+            corrects for the total number of synapses in each group.
+        min_synapses: Exclude connections with fewer synapses than this in `a` and `b` combined, in any of
+            the pairs.
 
     Returns:
-        One row per connection, the most unusual first:
+        One row per connection, sorted by significance:
 
-            - the synapses in all groups
-            - `ratio`: how many times stronger it is in `b`, if the groups had equally many synapses
-            - `expected`: the synapses to expect in all groups of `b` together, given `scale`
-            - `fold`: how many times stronger it is than expected. With "types", this is relative to
-              the other connections of its types: if a type doubles all but one of its connections,
-              that one has a `fold` of 0.5. Compare it with `ratio`. Half a synapse is added to both
-              numbers, here and for `ratio`, so for connections that are missing in one brain,
-              the values only say "very large" or "very small"
-            - `p`: the fraction of connections in the baseline that differ at least as much. It is 1 if
-              one side is stronger and the other one weaker than expected
-            - `q`: the largest fraction of false findings to expect among all rows up to this one. A few
-              differences alone cannot reach a small `q`, however large they are. So look at the
-              first rows, too
+            - the synapse counts in all groups
+            - `ratio`: strength in `b` relative to `a`, corrected for the total number of synapses
+            - `expected`: expected number of synapses in all groups of `b` combined, given `scale`
+            - `fold`: observed relative to expected strength. With "types", this is relative to the
+              other connections of both types: if a type doubles all but one of its connections, that
+              connection has a `fold` of 0.5. Compare it with `ratio`. For `ratio` and `fold`, 0.5 is
+              added to both counts to avoid a division by zero. Values for connections that are
+              missing in one brain are therefore not exact
+            - `p`: fraction of baseline connections that deviate at least as much. It is 1 if the sign of
+              the difference is not the same in all pairs
+            - `q`: `p` corrected for multiple testing (Benjamini-Hochberg). A small number of real
+              differences may not reach a low `q`, so also check the first rows
     """
     a, b = as_list(a), as_list(b)
-    for name in {*a, *b, *itertools.chain(*baseline)}:
-        if name not in weights:
-            raise ValueError(f"There is no group {name!r}. There are: {', '.join(map(str, weights))}.")
+    _check_groups(weights, *a, *b, *itertools.chain(*baseline))
     if len(a) != len(b):
         raise ValueError("Name as many groups in `a` as in `b`, as they are compared in pairs.")
     if len({*a, *b}) < len(a) + len(b):
@@ -269,6 +270,89 @@ def differences(
         q=false_discovery_control(p) if len(p) else p,
     )
     return result.iloc[np.argsort(-unusual, kind="stable")]
+
+
+def t_test(
+    weights: pd.DataFrame,
+    a: Sequence[str],
+    b: Sequence[str],
+    *,
+    scale: float | None = None,
+    min_synapses: int | tuple[int, int] = 10,
+    min_change: float = 0.3,
+) -> pd.DataFrame:
+    """Find connections that differ, with the t-test of Berg et al. (2026).
+
+    Berg et al. used this method to find dimorphic connections between FlyWire and the male CNS
+    (https://doi.org/10.1016/j.cell.2026.08.015). Use it to repeat or extend that analysis. `differences`
+    has more statistical power. The page "Comparing connections" in the documentation compares both methods.
+
+    ```python
+    fw, mcns = ["flywire_left", "flywire_right"], ["malecns_left", "malecns_right"]
+    d = cc.t_test(w, fw, mcns, min_synapses=(8, 11), scale=0.79)
+    d[d.different]
+    ```
+
+    The test compares the means of the square roots of the synapse counts in `a` and `b`. The variance
+    is estimated for each connection separately, from its left and right side.
+
+    Args:
+        weights: From `type_connections`.
+        a: The groups of the first dataset, usually its two sides.
+        b: The groups of the second dataset.
+        scale: Factor for the counts in `b`, as datasets differ in the number of synapses. By default,
+            the ratio of the totals. The paper scaled the male CNS by 0.79.
+        min_synapses: A connection is considered noise if it has fewer synapses than this in both `a` and
+            `b`. Either one number, or one for `a` and one for `b`. The paper used 8 for FlyWire and 11 for
+            the male CNS. Above these thresholds, 90% of the connections were also present in the other
+            dataset. Use `agreement` to calculate this fraction for other data.
+        min_change: The minimum relative difference after scaling.
+
+    Returns:
+        One row per connection, in the order of `weights`:
+
+            - the synapse counts in all groups, not scaled
+            - `ratio`: strength in `b` relative to `a`, after scaling
+            - `t`: the t-statistic. It is infinite if the counts are identical within `a` and within `b`
+            - `p`: from a two-sided test
+            - `q`: `p` corrected for multiple testing (Benjamini-Hochberg)
+            - `noise`: True if the connection is below `min_synapses` in both
+            - `different`: True if `q` is at most 0.1, the relative difference is at least `min_change`,
+            and the connection is not noise
+    """
+    a, b = as_list(a), as_list(b)
+    _check_groups(weights, *a, *b)
+    if min(len(a), len(b)) < 2:
+        raise ValueError("Both `a` and `b` need at least two groups, such as the two sides, to estimate the variance.")
+    x, y = (weights[some].to_numpy(float) for some in (a, b))
+    if scale is None:
+        scale = x.sum() / y.sum()
+    limits = (min_synapses, min_synapses) if np.isscalar(min_synapses) else min_synapses
+    noise = (x.sum(axis=1) < limits[0]) & (y.sum(axis=1) < limits[1])
+    y = y * scale
+
+    freedom = len(a) + len(b) - 2
+    rx, ry = np.sqrt(x), np.sqrt(y)
+    squares = sum(((r - r.mean(axis=1, keepdims=True)) ** 2).sum(axis=1) for r in (rx, ry))
+    error = np.sqrt(squares / freedom * (1 / len(a) + 1 / len(b)))
+    difference = ry.mean(axis=1) - rx.mean(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.where(difference == 0, 0, difference / error)
+    p = 2 * t_distribution.sf(np.abs(t), freedom)
+    q = false_discovery_control(p) if len(p) else p
+
+    x, y = x.mean(axis=1), y.mean(axis=1)
+    change = np.abs(y - x) / np.maximum(np.maximum(x, y), 1e-9)
+    return weights[[*a, *b]].assign(
+        ratio=(y + 0.5) / (x + 0.5), t=t, p=p, q=q, noise=noise,
+        different=(q <= 0.1) & (change >= min_change) & ~noise,
+    )
+
+
+def _check_groups(weights, *names):
+    for name in names:
+        if name not in weights:
+            raise ValueError(f"There is no group {name!r}. There are: {', '.join(map(str, weights))}.")
 
 
 class _Deviation(NamedTuple):

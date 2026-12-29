@@ -4,6 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scipy.stats import ttest_ind
+
 import cocoa as cc
 
 from cocoa.labels import as_list
@@ -252,6 +254,39 @@ def test_wrong_settings(weights, change, error):
     settings = {"a": X, "b": Y, "baseline": SIDES} | change
     with pytest.raises(ValueError, match=error):
         cc.differences(weights, **settings)
+
+
+# ------------------------------------------------------------------------ t-test
+
+
+def test_t_test_is_that_of_scipy_on_square_roots():
+    w, _ = brains(0.1, more=1.3, n_types=60)
+    d = cc.t_test(w, X, Y, scale=0.79)
+    with pytest.warns(RuntimeWarning, match="Precision loss"):  # where both sides agree
+        want = ttest_ind(np.sqrt(w[Y] * 0.79), np.sqrt(w[X]), axis=1)
+    equal = np.isnan(want.statistic)
+    np.testing.assert_allclose(d.t[~equal], want.statistic[~equal], rtol=1e-6)
+    np.testing.assert_allclose(d.p[~equal], want.pvalue[~equal], rtol=1e-6)
+    assert (d.t[equal] == 0).all() and (d.p[equal] == 1).all()
+    # The ratio of totals by default
+    assert cc.t_test(w, X, Y).t.equals(cc.t_test(w, X, Y, scale=w[X].sum().sum() / w[Y].sum().sum()).t)
+
+
+def test_rules_of_berg_et_al():
+    """The first row is their example, AVLP532 to CL110, before scaling the male by 0.79."""
+    rows = [(12, 8, 8, 10), (50, 50, 100, 100), (50, 51, 63, 64), (3, 4, 5, 5), (3, 4, 5, 6), (0, 0, 40, 40), (4, 4, 0, 0)]
+    w = pd.DataFrame(rows, columns=[*X, *Y], index=pd.MultiIndex.from_product([["A"], range(len(rows))]))
+    d = cc.t_test(w, X, Y, scale=0.79, min_synapses=(8, 11)).reset_index(drop=True)
+    assert d.t[0] == pytest.approx(-1.38, abs=0.005) and not d.different[0]
+    assert np.isinf(d.t[[1, 5, 6]]).all() and (d.p[[1, 5, 6]] == 0).all()
+    # Row 2 changes too little. Row 3 has less than 8 and 11, but row 4 does not
+    assert d.noise.tolist() == [False, False, False, True, False, False, False]
+    assert d.different.tolist() == [False, True, False, False, False, True, True]
+    assert (d.ratio[1], d.ratio[6]) == (pytest.approx(79.5 / 50.5), pytest.approx(0.5 / 4.5))
+    with pytest.raises(ValueError, match="at least two groups"):
+        cc.t_test(w, "x_left", Y)
+    with pytest.raises(ValueError, match="no group 'z'"):
+        cc.t_test(w, X, ["y_left", "z"])
 
 
 # ------------------------------------------------------------------------- noise

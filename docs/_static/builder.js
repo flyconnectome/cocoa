@@ -7,7 +7,10 @@
    the parts of the nervous system, and `file` the size of the file with all connections. `example` is the start
    of some types, and `type` one of them. */
 const DATASETS = {
-  hemibrain: { label: "hemibrain", make: "Hemibrain", parts: ["brain"], file: "81 MB", example: "FC1", type: "FC1D", classes: {} },
+  // The left side of the hemibrain is mostly missing
+  hemibrain: {
+    label: "hemibrain", make: "Hemibrain", side: "right", parts: ["brain"], file: "81 MB", example: "FC1", type: "FC1D", classes: {},
+  },
   flywire: {
     label: "FlyWire", make: "FlyWire", parts: ["brain"], file: "276 MB", example: "FC1", type: "FC1D",
     classes: {
@@ -83,28 +86,32 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
   if (datasets.some(d => d.key === "mine")) imports.push("import pandas as pd")
   if (has("dendrogram")) imports.push("", "from scipy.cluster import hierarchy")
 
-  lines.push("# The neurons to compare")
+  lines.push("# Select neurons")
   for (const d of datasets) {
-    const { make, label, file, classes } = DATASETS[d.key]
+    const { make, label, side, file, classes } = DATASETS[d.key]
     if (d.key === "mine") {
       lines.push(
-        "# This compares all neurons in the table. Partners only count if they are in it, too",
+        "# All neurons in the table are compared. It must also contain their partners",
         `table = pd.read_csv("my_neurons.csv")  # with the columns id${sides ? ", type and side (left, right or center)" : " and type"}`,
         `mine = cc.Neurons("mine", annotations=table, labels="type", edges="my_edges.csv")  # pre, post and weight`,
       )
       continue
     }
     const which = selection(d)
-    if (!which) notes.push(`Say which neurons of ${label} you want. Until then, the code takes all of them.`)
+    if (!which) notes.push(`No neurons selected for ${label}. The code uses all of them.`)
     const others = d.by === "ids" ? idsIn(d.value ?? "").others : []
-    if (others.length) notes.push(`These are not IDs of ${label}, and were left out: ${others.slice(0, 5).join(", ")}.`)
+    if (others.length) notes.push(`Ignored, because these are not IDs (${label}): ${others.slice(0, 5).join(", ")}.`)
     const useFile = d.file && file
-    const settings = [`co.${make}()`, ...(which ? [which] : []), ...(useFile ? ['edges="file"'] : [])]
+    // IDs are taken as they are
+    const oneSide = side && d.by !== "ids"
+    const chosen = !oneSide ? which : `co.${make}().ids(${which ? `${which}, ` : ""}side="${side}")`
+    if (oneSide) notes.push(`Only neurons on the ${side} side of ${label} are used. The other side is mostly missing from this dataset.`)
+    const settings = [`co.${make}()`, ...(chosen ? [chosen] : []), ...(useFile ? ['edges="file"'] : [])]
     lines.push(`${d.key} = cc.Neurons(${settings.join(", ")})${useFile ? `  # downloads ${file} once` : ""}`)
     if (!useFile && (!which || (d.by === "superclass" && classes[d.value] > MANY))) {
       notes.push(file
-        ? `These are many neurons of ${label}. Use the file with all connections, which is much faster than the server.`
-        : `These are many neurons, and ${label} has no file with all connections. Start with fewer, as this can take hours.`)
+        ? `This selects many neurons from ${label}. Downloading the file with all connections is much faster than using the server.`
+        : `This selects many neurons, and there is no file with all connections for ${label}. Fetching them can take hours, so start with fewer.`)
     }
   }
 
@@ -112,52 +119,51 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
   const known = datasets.filter(d => d.key !== "mine")
   const common = ["brain", "nerve cord"].filter(p => known.every(d => DATASETS[d.key].parts.includes(p)))
   lines.push("", names.length > 1
-    ? "# Describe each neuron by the types it is connected with, under names that all datasets share"
-    : "# Describe each neuron by the types it is connected with")
+    ? "# Find types that the datasets share, and count each neuron's synapses with these types"
+    : "# Count each neuron's synapses with each type")
   lines.push(`p = cc.align(${names.join(", ")}${sides ? ', split_by="side"' : ""})`)
   if (sides) {
-    lines.push("# Without neurons on the midline, which would be a group of their own",
+    lines.push("# Remove midline neurons. They would form a separate group",
       `p = p.subset("side != 'center'")`)
   }
   if (known.length > 1 && !common.length) {
-    notes.push("Some of these datasets are of the brain and others of the nerve cord. Types only count if all datasets " +
-      "have them, which leaves few besides neurons that are in both, such as descending ones.")
+    notes.push("This combines brain and nerve cord datasets. Only types that occur in all datasets are used for the comparison. " +
+      "These are mostly ascending and descending neurons.")
   }
-  if (names.includes("banc")) notes.push("The connections of BANC are on a slow server: 100 neurons can take minutes.")
+  if (names.includes("banc")) notes.push("Fetching connections from BANC is slow. 100 neurons can take several minutes.")
 
   const steps = []
-  if (has("map")) steps.push("p.embed()  # similar neurons are close to each other")
-  const balanced = names.length > 1 || sides
+  if (has("map")) steps.push("p.embed()  # UMAP")
+  const oneSided = DATASETS[datasets[0].key].side && datasets[0].by !== "ids"
+  const balanced = names.length > 1 || (sides && !oneSided)
   if (has("clusters")) {
     if (n) steps.push(`p.cluster(n=${n})`)
-    else if (balanced) steps.push("p.cluster()  # as small as possible, with neurons of all groups")
+    else if (balanced) steps.push("p.cluster()  # balanced: small clusters with neurons from every group")
     else {
       steps.push("p.cluster(n=10)")
-      notes.push("With a single group of neurons, there is nothing to balance. Choose the number of clusters instead, " +
-        "or tell left from right.")
+      notes.push("Balanced clusters need at least two groups. Set the number of clusters, or add a dataset or side.")
     }
   }
-  if (steps.length) lines.push("", "# Compare the neurons", ...steps)
+  if (steps.length) lines.push("", "# Compare neurons", ...steps)
 
   if (has("map")) {
-    lines.push("", "# Draw the map, with a colour per group", "fig, ax = plt.subplots()",
+    lines.push("", "# Plot the embedding, one colour per group", "fig, ax = plt.subplots()",
       'xy = p.embeddings["connectivity"]',
       'for group, rows in p.neurons.groupby("group").indices.items():',
       "    ax.scatter(xy[rows, 0], xy[rows, 1], s=5, label=group)", "ax.legend()", 'fig.savefig("map.png")')
   }
   if (has("dendrogram")) {
-    lines.push("", "# Draw the dendrogram", ...(has("clusters") ? [] : ["p.build_dendrogram()"]),
+    lines.push("", "# Plot the dendrogram", ...(has("clusters") ? [] : ["p.build_dendrogram()"]),
       'Z = p.dendrograms["connectivity"].copy()',
       "linked = np.isfinite(Z[:, 2])",
-      "Z[~linked, 2] = 1.1 * Z[linked, 2].max(initial=1)  # neurons that nothing links are joined at the top",
-      "fig, ax = plt.subplots()", 'hierarchy.dendrogram(Z, ax=ax, no_labels=True, truncate_mode="lastp", p=500)  # the top of large ones', 'fig.savefig("dendrogram.png")')
+      "Z[~linked, 2] = 1.1 * Z[linked, 2].max(initial=1)  # unlinked neurons are joined at the top",
+      "fig, ax = plt.subplots()", 'hierarchy.dendrogram(Z, ax=ax, no_labels=True, truncate_mode="lastp", p=500)  # at most 500 leaves', 'fig.savefig("dendrogram.png")')
   }
-  if (has("table")) lines.push("", "# One row per neuron", 'p.table().to_csv("neurons.csv", index=False)')
-  if (has("save")) lines.push("", '# Continue later with cc.open("my_project")', 'p.save("my_project")  # overwrite=True replaces an earlier one')
-  if (has("show")) lines.push("", "# Look at the neurons and their shapes with bigclust, in the browser. This only works while Python",
-    "# runs, so use a notebook, or start a script with `python -i`", "p.show()")
-  if (has("map") || has("dendrogram")) notes.push("Drawing needs matplotlib: pip install matplotlib.")
-  if (known.length) notes.push("Datasets need a login once. The guide of connecto explains how.")
+  if (has("table")) lines.push("", "# Export a table with one row per neuron", 'p.table().to_csv("neurons.csv", index=False)')
+  if (has("save")) lines.push("", '# Save. Open it again with cc.open("my_project")', 'p.save("my_project")  # overwrite=True replaces an earlier one')
+  if (has("show")) lines.push("", "# Open the project in bigclust. Python has to keep running: use a notebook or `python -i script.py`", "p.show()")
+  if (has("map") || has("dendrogram")) notes.push("The figures require matplotlib (pip install matplotlib).")
+  if (known.length) notes.push("The datasets require a login. See the link below.")
   return { code: [...imports, "", ...lines].join("\n") + "\n", notes }
 }
 

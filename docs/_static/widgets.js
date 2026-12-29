@@ -44,39 +44,50 @@ const EXAMPLES = {
     mcns(2, "DNp01", "Giant Fiber"), mcns(4, "FC1A"), mcns(4, "FC1B"), mcns(3, "FB4P_a", "FB4P"),
     mcns(2, "FB4P_b", "FB4P"), mcns(3, "CB0001"),
   ],
-  "Two types that one dataset does not tell apart": [
+  "Types merged in one dataset": [
     hb(2, "PS008"), hb(2, "PS009"), hb(3, "PS010"), mcns(4, "PS008,PS009"), mcns(3, "PS010"),
   ],
-  "Two types that both tell apart": [
+  "Types split in both datasets": [
     hb(2, "PS008"), hb(2, "PS009"), mcns(2, "PS008", "PS008,PS009"), mcns(2, "PS009", "PS008,PS009"),
   ],
-  "A mistake": [
+  "A mislabelled neuron": [
     hb(30, "LT1"), hb(8, "LC4"), mcns(30, "LT1", "LT1"), mcns(39, "LC4", "LC4"), mcns(1, "LC4", "LT1"),
   ],
 }
 
+const FIELDS = { type: "type", other: "hemibrainType" } // the columns of the annotations
+
 const count = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`
+const percent = x => `${(100 * x).toFixed(x < 0.1 ? 1 : 0)}%`
+
+/** What is unusual about the one label that does not fit, with numbers. */
+function explainMistake(r, rows, minShare) {
+  const row = rows.find(x => x.other && x.type !== x.other && rows.some(y => y.type === x.other && y.other === x.other))
+  if (!row) return "None of the labels in this example look like a mistake. All of them are used."
+  const same = rows.filter(x => x.other === row.other).reduce((n, x) => n + x.n, 0)
+  return `${same} male CNS neurons have the ${FIELDS.other} ${row.other}. Of these, ${same - row.n} have the type ${row.other} ` +
+    `and ${row.n} has the type ${row.type} (${percent(row.n / same)}). ` + (r.ignored.length
+    ? `This is below the threshold of ${Math.round(100 * minShare)}%, so cocoa considers the label a mistake and ignores it (red).`
+    : `This is not below the threshold of ${Math.round(100 * minShare)}%, so the label is used. It connects ${row.other} with ${row.type}.`)
+}
+
 const STEPS = [
-  ["Connect", () =>
-    "Every circle stands for neurons with the same labels, and the number says how many. They are connected with their " +
-    "type and with their name in the other dataset, and combined names such as “PS008,PS009” with their parts."],
-  ["Ignore mistakes", (r, minShare) => !minShare
-    ? "At 0%, all names are used, including mistakes. A single wrong name can then connect two types that have nothing in common."
-    : r.ignored.length
-    ? "The red name is ignored: hardly any neurons of this type have it, and most neurons with this name are of another " +
-      "type. Move the slider to 0% to see what happens otherwise."
-    : "Names that hardly any neurons of a type have are ignored if they belong to another type. There are none here."],
-  ["Find pieces", r =>
-    `Whatever is connected belongs together. Such pieces are the connected components of the graph. Of ${count(r.connected.length, "piece")} here, ` +
-    `${count(r.usable.length, "piece")} with neurons of both datasets can be used.`],
+  ["Build graph", () =>
+    "Each circle represents neurons with the same labels. The number gives the neuron count. Lines connect neurons to their " +
+    "labels. The small text gives the annotation field that a label comes from. Compound labels such as “PS008,PS009” " +
+    "are also connected to their parts."],
+  ["Ignore mistakes", explainMistake],
+  ["Find connected components", r =>
+    `The graph has ${count(r.connected.length, "connected component")}. ` + (r.usable.length === r.connected.length
+      ? "All of them contain neurons from both datasets."
+      : `${r.usable.length} of them contain neurons from both datasets. The others have no match and are not used.`)],
   ["Remove dead ends", () =>
-    "Only labels on a shortest path between neurons of both datasets are needed. The others are removed."],
+    "Labels that are not on a shortest path between neurons of the two datasets are removed. They do not contribute to the match."],
   ["Split", r =>
-    "Pieces are split in two, again and again, with many connections within the halves and few between them (greedy " +
-    "modularity). A split only counts if both halves have " +
-    "neurons of both datasets, in similar proportions. " + (r.groups.length
-      ? `This leaves ${count(r.groups.length, "shared label")}, named after the simplest label in ${r.groups.length > 1 ? "each" : "it"}.`
-      : "Nothing is shared here.")],
+    "Each component is split in two by greedy modularity, which keeps strongly connected nodes together. This is repeated as " +
+    "long as both halves contain neurons from both datasets in similar proportions. " + (r.groups.length
+      ? `The result is ${count(r.groups.length, "shared label")}. A group is named after its simplest label.`
+      : "There are no shared labels.")],
 ]
 
 class Align extends HTMLElement {
@@ -86,16 +97,14 @@ class Align extends HTMLElement {
     this.example = Object.keys(EXAMPLES)[0]
     this.step = 0
     this.minShare = 0.05
-    this.load()
-  }
-
-  fresh() {
-    return EXAMPLES[this.example].map(r => ({ ...r }))
+    this.build()
   }
 
   load() {
-    this.rows = this.fresh()
-    this.build()
+    this.rows = EXAMPLES[this.example]
+    // The threshold only makes a difference for this example
+    this.slider.hidden = !this.example.includes("mislabelled")
+    this.update()
   }
 
   build() {
@@ -104,66 +113,27 @@ class Align extends HTMLElement {
     this.text = h("p", { class: "cocoa-text", "aria-live": "polite" })
     this.picture = h("div", { class: "cocoa-picture" })
     this.result = h("div")
-    const percent = h("output", {}, `${Math.round(this.minShare * 100)}%`)
+    const value = h("output", {}, `${Math.round(100 * this.minShare)}%`)
+    this.slider = h("label", {}, "Threshold for mistakes (", h("code", {}, "min_share"), ") ", h("input", {
+      type: "range", min: 0, max: 20, value: this.minShare * 100,
+      oninput: e => { this.minShare = e.target.value / 100; value.textContent = `${e.target.value}%`; this.update() },
+    }), value)
     this.replaceChildren(
       h("div", { class: "cocoa-row" },
         h("label", {}, "Example ", choice(Object.keys(EXAMPLES).map(x => [x, x]), this.example, x => {
           this.example = x
-          keepFocus(this, () => this.load())
+          this.load()
         })),
-        h("label", {}, "Ignore names rarer than ", h("input", {
-          type: "range", min: 0, max: 20, value: this.minShare * 100, "aria-label": "Ignore names rarer than",
-          oninput: e => { this.minShare = e.target.value / 100; percent.textContent = `${e.target.value}%`; this.update() },
-        }), percent)),
+        this.slider),
       h("div", { class: "cocoa-steps", role: "group", "aria-label": "Steps" }, this.steps),
-      this.text, this.picture, this.result,
-      h("details", {}, h("summary", {}, "Change the neurons"), this.editor()))
-    this.update()
-  }
-
-  editor() {
-    const cell = (row, key, settings) => h("td", {}, h("input", {
-      value: row[key], ...settings, oninput: e => {
-        row[key] = key === "n" ? Math.min(999, Math.max(1, Math.round(+e.target.value) || 1)) : e.target.value.trim()
-        this.update()
-      },
-    }))
-    const lines = this.rows.map((row, i) => h("tr", {},
-      h("td", {}, choice(Object.entries(TITLES), row.dataset, x => { row.dataset = x; this.update() }, "Dataset")),
-      cell(row, "n", { type: "number", min: 1, max: 999, "aria-label": "Number of neurons" }),
-      cell(row, "type", { "aria-label": "Type" }),
-      cell(row, "other", { "aria-label": "Name in the other dataset", placeholder: "none" }),
-      h("td", {}, h("button", { type: "button", title: "Remove", "aria-label": "Remove these neurons",
-        onclick: () => {
-          this.rows.splice(i, 1)
-          this.edited()
-          const next = this.table.querySelectorAll("tbody button")[i] ?? this.table.querySelector(":scope > button")
-          next.focus()
-        } }, "×"))))
-    this.table = h("div", { class: "cocoa-editor" },
-      h("table", {},
-        h("thead", {}, h("tr", {}, ["Dataset", "Neurons", "Type", "Name in the other dataset", ""].map(x => h("th", {}, x)))),
-        h("tbody", {}, lines)),
-      h("button", { type: "button", onclick: () => { this.rows.push(mcns(1, "New")); this.edited() } }, "Add neurons"),
-      " ", h("button", { type: "button", onclick: () => {
-        this.rows = this.fresh()
-        this.edited()
-      } }, "Start again"))
-    return this.table
-  }
-
-  edited() {
-    const old = this.table
-    keepFocus(this, () => {
-      old.replaceWith(this.editor())
-      this.update()
-    })
+      this.text, this.picture, this.result)
+    this.load()
   }
 
   update() {
     const r = globalThis.cocoaAlign(this.rows, this.minShare)
     this.steps.forEach((b, i) => b.setAttribute("aria-pressed", i === this.step))
-    this.text.textContent = STEPS[this.step][1](r, this.minShare)
+    this.text.textContent = STEPS[this.step][1](r, this.rows, this.minShare)
     this.picture.replaceChildren(this.draw(r))
     const neurons = (group, dataset) => {
       const rows = group.nodes.flatMap(n => r.graph.rowsOf.get(n) ?? []).filter(x => x.dataset === dataset)
@@ -191,7 +161,7 @@ class Align extends HTMLElement {
     const lost = [...r.all.nodes.values()].filter(n => !n.dataset && !r.graph.nodes.has(n.name)).map(n => n.name)
     if (lost.length) blocks.push({ nodes: lost })
 
-    const at = new Map(), X = { hemibrain: 45, label: 165, compound: 295, malecns: 435 }, HIGH = 36
+    const at = new Map(), X = { hemibrain: 45, label: 165, compound: 295, malecns: 435 }, HIGH = 46
     let y = 44
     for (const block of blocks) {
       const columns = { hemibrain: [], label: [], compound: [], malecns: [] }
@@ -238,15 +208,16 @@ class Align extends HTMLElement {
     const marks = [...at].map(([n, { x, y }]) => {
       if (typeof n !== "string") {
         return svg("g", { class: `cocoa-neurons cocoa-${n.dataset} ${faded(nodeOf.get(n)) ? "cocoa-faded" : ""}` },
-          svg("title", {}, `${count(n.n, "neuron")} of ${TITLES[n.dataset]}: ${[n.type, n.other].filter(Boolean).join(", also called ")}`),
+          svg("title", {}, `${count(n.n, "neuron")} of ${TITLES[n.dataset]}: ${Object.keys(FIELDS).filter(f => n[f]).map(f => `${FIELDS[f]} ${n[f]}`).join(", ")}`),
           svg("circle", { cx: x, cy: y, r: 14 }), svg("text", { x, y }, n.n))
       }
       const short = n.length > 14 ? n.slice(0, 13) + "…" : n
-      const wide = 16 + 7.4 * short.length
+      const fields = Object.keys(FIELDS).filter(f => this.rows.some(row => row[f] === n)).map(f => FIELDS[f]).join(", ")
+      const wide = Math.max(16 + 7.4 * short.length, 14 + 5 * fields.length)
       const named = this.step === 4 && r.groups.some(g => g.name === n)
       return svg("g", { class: `cocoa-label ${faded(n) ? "cocoa-faded" : ""} ${named ? "cocoa-named" : ""}` },
-        svg("title", {}, n), svg("rect", { x: x - wide / 2, y: y - 12, width: wide, height: 24, rx: 5 }),
-        svg("text", { x, y }, short))
+        svg("title", {}, n), svg("rect", { x: x - wide / 2, y: y - 17, width: wide, height: 34, rx: 5 }),
+        svg("text", { x, y: fields ? y - 6 : y }, short), svg("text", { x, y: y + 8, class: "cocoa-field" }, fields))
     })
     const summary = r.groups.map(g => g.name).join(", ") || "none"
     return svg("svg", { viewBox: `0 0 480 ${y}`, role: "img", "aria-label": `Neurons and their labels. Shared labels: ${summary}` },
@@ -258,17 +229,17 @@ class Align extends HTMLElement {
 
 /* ------------------------------------------------------------------- building the code */
 
-const WAYS = { prefix: "types that start with", type: "exactly the type", superclass: "a superclass", ids: "IDs" }
+const WAYS = { prefix: "type starts with", type: "type is", superclass: "superclass is", ids: "IDs" }
 const OUTPUTS = {
-  clusters: "Clusters", map: "Map of all neurons (UMAP)", dendrogram: "Dendrogram", table: "Table as a CSV file",
-  save: "Save the project", show: "Look at it in the browser (bigclust)",
+  clusters: "Clusters", map: "UMAP embedding", dendrogram: "Dendrogram", table: "Table as a CSV file",
+  save: "Save the project", show: "Open in bigclust (browser)",
 }
 
 class Builder extends HTMLElement {
   connectedCallback() {
     if (this.started) return
     this.started = true
-    this.datasets = [this.fresh("hemibrain"), this.fresh("malecns")]
+    this.datasets = [this.fresh("flywire"), this.fresh("malecns")]
     this.sides = true
     this.n = null
     this.outputs = new Set(["clusters", "map", "show"])
@@ -312,14 +283,13 @@ class Builder extends HTMLElement {
           this.build()
         }, "Add a dataset"))),
       h("fieldset", {}, h("legend", {}, "2. Groups"),
-        tick("Tell the left from the right side", this.sides, on => { this.sides = on }),
-        h("p", { class: "cocoa-hint" }, "Each dataset is a group, or each side of each dataset if you tick this. cocoa looks for the most similar neurons in every " +
-          "group, and clusters should have neurons of all groups.")),
+        tick("Split by side", this.sides, on => { this.sides = on }),
+        h("p", { class: "cocoa-hint" }, "This effectively gives you two replicates (one per hemisphere) for most datasets.")),
       h("fieldset", {}, h("legend", {}, "3. Results"),
         Object.entries(OUTPUTS).map(([key, text]) => h("div", {},
           tick(text, this.outputs.has(key), on => { this.outputs[on ? "add" : "delete"](key); if (key === "clusters") this.build() }),
           key === "clusters" && this.outputs.has(key) && h("div", { class: "cocoa-indent" },
-            h("div", {}, tick("as small as possible, with neurons of all groups", !this.n, () => { this.n = null }, "radio", "cocoa-clusters")),
+            h("div", {}, tick("balanced: as small as possible, with neurons from every dataset (and side)", !this.n, () => { this.n = null }, "radio", "cocoa-clusters")),
             h("div", {}, tick("a fixed number: ", !!this.n, () => { this.n = clusters() }, "radio", "cocoa-clusters"), number))))),
       h("div", { class: "cocoa-code" }, h("div", { class: "cocoa-bar" }, h("span", {}, "Your code"), copy), h("pre", {}, this.code)),
       this.notes)
@@ -334,7 +304,7 @@ class Builder extends HTMLElement {
     const remove = h("button", { type: "button", title: "Remove", "aria-label": `Remove ${info.label}`,
       onclick: () => { this.datasets.splice(i, 1); this.build() } }, "×")
     if (d.key === "mine") {
-      return h("div", { class: "cocoa-dataset" }, h("strong", {}, info.label), h("span", {}, "a table of neurons and one of connections"), remove)
+      return h("div", { class: "cocoa-dataset" }, h("strong", {}, info.label), h("span", {}, "a table of neurons and a table of connections"), remove)
     }
     return h("div", { class: "cocoa-dataset" }, h("strong", {}, info.label),
       choice(ways, d.by, way => {

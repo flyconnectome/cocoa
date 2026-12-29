@@ -24,7 +24,7 @@ class Neurons:
     """Neurons of one dataset, with their connections and labels.
 
     ```python
-    hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
+    fw = cc.Neurons(co.FlyWire(), "/FC1.*")
     mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")
     fish = cc.Neurons("fish2", ids, edges="fish2_edges.feather", labels=my_types)
     ```
@@ -34,21 +34,22 @@ class Neurons:
     Args:
         dataset: A dataset of connecto. For your own data, a name, together with `edges` and
             `labels`.
-        neurons: IDs, or anything that connecto understands, such as a type, "/FC1.*" for a
-            pattern, or "superclass:cb_intrinsic" for the value of an annotation. connecto
-            searches its own annotations for these. All annotated neurons if left out.
+        neurons: IDs, or a query for connecto: a type, a regular expression ("/FC1.*"), or the value of an
+            annotation field ("superclass:cb_intrinsic"). Queries always use connecto's own annotations. By
+            default, all annotated neurons. For hemibrain, you usually only want the right side:
+            `ds.ids("/FC1.*", side="right")`.
         edges: Where connections come from:
 
-            - "server" asks the dataset's server, which suits up to a few thousand neurons.
-            - "file" downloads all connections of the dataset once, from its authors.
+            - "server" queries the server of the dataset. Suitable for up to a few thousand neurons.
+            - "file" downloads the published file with all connections once.
             - A path or table. See `read_edges`.
-        labels: What to compare neurons by, if the default does not suit or there is none: names
-            of columns in the annotations, a `Recipe`, a dictionary with the label of each neuron,
-            or a table with the columns `id` and `label`. The partners need labels, too.
-        annotations: A table with a column `id`, instead of those that connecto fetches.
-        name: What to call these neurons in results. The name of the dataset if left out.
+        labels: Labels to use instead of the default for this dataset: names of annotation fields, a
+            `Recipe`, a dictionary that maps IDs to labels, or a table with the columns `id` and `label`.
+            Partners need labels as well.
+        annotations: Your own annotations, as a table with a column `id`.
+        name: Name to use in the results. By default, the name of the dataset.
         rois: Only count synapses in these neuropils.
-        by_roi: Keep the neuropils of connections.
+        by_roi: Keep the neuropil of each connection.
     """
 
     def __init__(
@@ -100,7 +101,7 @@ class Neurons:
 
     @cached_property
     def annotations(self) -> pd.DataFrame:
-        """Annotations of all neurons in the dataset, as connecto has them.
+        """Annotations of all neurons in the dataset, from connecto.
 
         Changing this table does not change `labels`. Pass your own as `annotations=` for that.
         """
@@ -155,7 +156,7 @@ class Neurons:
 
     @cached_property
     def edges(self) -> pd.DataFrame:
-        """Connections from and to the neurons, as a table with `pre`, `post` and `weight`."""
+        """All input and output connections of the neurons, as a table with `pre`, `post` and `weight`."""
         via = self._edges if isinstance(self._edges, str) else None
         if via not in ("server", "file"):
             edges = read_edges(self._edges, self.ids, rois=self.rois, by_roi=self.by_roi)

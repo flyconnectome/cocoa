@@ -16,9 +16,9 @@ class EqualBalance:
     """Accept clusters with about as many neurons from every group.
 
     Args:
-        max_diff: Differences of up to this many neurons are always fine.
+        max_diff: Always accept differences of up to this many neurons.
         max_ratio: Above that, the largest group must be less than this many times the smallest.
-        require_all: Whether every group must be there.
+        require_all: Require neurons from every group.
     """
 
     max_diff: float = 3
@@ -41,13 +41,12 @@ class ProportionalBalance:
     as many neurons of the first.
 
     Args:
-        max_fold: How many times more common one group may be than another, compared with what
-            their shares let expect.
-        min_z: Deviations smaller than this do not count, in units of what is expected by chance
-            for so few neurons: the square root of the expected number.
-        require_all: Whether every group must be there. If not, a group can be missing from
-            clusters that are too small to expect it.
-        min_chance: A group is only missing by chance if this was at least so likely.
+        max_fold: The maximum ratio between two groups, relative to the ratio expected from their shares.
+        min_z: Ignore deviations smaller than this, in units of the standard deviation expected by chance
+            (the square root of the expected neuron count).
+        require_all: Require neurons from every group. If False, a group can be missing from small clusters
+            in which it may be absent by chance.
+        min_chance: The minimum probability at which a missing group is explained by chance.
     """
 
     max_fold: float = 2
@@ -124,7 +123,7 @@ def cut_balanced(
     min_height: float | None = None,
     max_height: float | None = None,
 ) -> np.ndarray:
-    """Cut a dendrogram into clusters that are as small as possible, but still balanced.
+    """Cut a dendrogram into the smallest clusters that are still balanced.
 
     Starts at the top and splits as long as both halves are accepted by the balance rule.
 
@@ -132,10 +131,10 @@ def cut_balanced(
         Z: A linkage as used by SciPy. Joins at an infinite height are always split.
         groups: The group of each neuron, such as its dataset.
         balance: "proportional", "equal", one of the classes above for other limits, or your own
-            function. It gets the number of neurons per group (one row per possible cluster) and
-            the share of each group among all neurons, and returns which rows are fine.
-        min_height: Do not split below this height, even if both halves would be fine.
-        max_height: Always split above this height, whatever the halves look like.
+            function. It receives the neuron count per group (one row per possible cluster) and the share
+            of each group among all neurons, and returns which rows are accepted.
+        min_height: Do not split below this height, even if both halves are balanced.
+        max_height: Always split above this height, even if the halves are not balanced.
 
     Returns:
         A number for each neuron. Similar clusters have similar numbers, starting with 1.

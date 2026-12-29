@@ -38,6 +38,8 @@
 
 ::: cocoa.differences
 
+::: cocoa.t_test
+
 ::: cocoa.label_edges
 
 ::: cocoa.noise.thin

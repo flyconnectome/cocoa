@@ -1,7 +1,7 @@
 # Comparing connections
 
-Which connections differ between two brains? The difficulty is not to find differences, but to know which
-of them mean something.
+Two connectomes always differ in the strength of their connections, even between the two hemispheres of one brain. This
+page explains how to count synapses between cell types, and how to find connections that differ more than expected.
 
 ## Synapses between types
 
@@ -12,34 +12,44 @@ mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")
 w = cc.type_connections(fw, mcns, split_by="side")
 ```
 
-`w` is a table with one row per connection between two types, and its synapses in each group:
+`w` has one row per type-to-type connection, with the synapse count for each group:
 
 | pre | post | flywire_left | flywire_right | malecns_left | malecns_right |
 |---|---|---|---|---|---|
 | vLN27 | DM4_adPN | 65 | 40 | 32 | 20 |
 
-Types that a group does not have are left out, as their connections would only be missing because the
-neurons are. With `split_by="side"`, connections are counted by the side of the *postsynaptic* neuron, and
-neurons on the midline are left out.
+Only types with neurons in all groups are included. With `split_by="side"`, connections are assigned to the side of the
+*postsynaptic* neuron, and midline neurons are excluded.
 
-It is an ordinary table, so pandas is all you need for many questions:
+`w` is a regular pandas table:
 
 ```python
 w.corr()                                    # correlation between groups
 (w > 0).value_counts(normalize=True)        # in which groups connections exist
-w.loc[("vLN27", "DM4_adPN")]                # a single one
+w.loc[("vLN27", "DM4_adPN")]                # a single connection
 w.loc["vLN27"]                              # all outputs of a type
 ```
 
-`cc.agreement(w)` says how often a connection of a given strength is found again, and how strong it is
-there. In the central brain, 36% of the connections with a single synapse on the left of the male CNS also
-exist on its right, and 96% of those with 11 to 20.
+`cc.agreement(w)` calculates how often a connection of a given strength is also present in another group. In the central
+brain, 36% of the connections with a single synapse on the left side of the male CNS also exist on its right side. For
+connections with 11 to 20 synapses, it is 96%.
 
-## Which differences are unusual
+## Finding differences
 
-Brains are not copies of each other. Even the left and right side of one brain differ, by much more
-than counting errors would explain: for connections with 11 to 20 synapses on both sides together, the
-variance is three times as large as that of chance, and more for stronger ones. `cc.differences` uses this as its yardstick:
+There are two methods:
+
+| | `cc.differences` | `cc.t_test` |
+|---|---|---|
+| Method | compares each difference with those between the two sides of a brain | t-test of Berg _et al._ (2026) |
+| Variance | estimated from all connections of similar strength | estimated for each connection from its left and right side |
+| Expected strength | by default relative to the other connections of both types | the same in both brains, after scaling |
+| Use it for | new analyses | repeating or extending the published analysis |
+
+### `differences`
+
+For connections with 11 to 20 synapses (left and right combined), the variance between the two sides of one brain is
+about three times larger than expected from counting statistics. It is even larger for stronger connections.
+`cc.differences` uses this left/right variability as a baseline:
 
 ```python
 FW, MCNS = ["flywire_left", "flywire_right"], ["malecns_left", "malecns_right"]
@@ -48,87 +58,128 @@ d = cc.differences(w, FW, MCNS, baseline=[FW, MCNS])
 d[d.q < 0.1]
 ```
 
-1. It works out how many synapses are `expected` in the second brain, given how many both types have
-   with others. That accounts for datasets of different completeness, and for types with different
-   numbers of neurons.
-2. It measures how far each connection is from that, compared with what is usual between the two sides of a
-   brain for connections of similar strength.
-3. With both sides of each brain, a difference must be there on both, in the same direction. This is what
-   makes the difference: mistakes in single neurons, such as damage, are rarely the same on both. Types that
-   the two datasets define differently are, so check these first.
+1. It calculates the `expected` number of synapses in the second brain, based on the other connections of the
+   presynaptic and the postsynaptic type. This corrects for differences in completeness and in the number of neurons.
+2. It compares the deviation from this number with the deviations between left and right, for connections of similar
+   strength.
+3. It requires the difference to be present on both sides, in the same direction. Reconstruction errors in single
+   neurons rarely affect both sides in the same way.
 
-`p` is how rare such a difference is in the baseline. `q` accounts for testing many connections: among all
-rows with `q < 0.1`, expect at most about 10% to be false, that is, no more different than two sides of a
-brain. A few differences alone cannot reach a small `q`, however large they are, so look at the first
-rows of the table, too.
+`p` is the fraction of baseline connections that deviate at least as much. `q` is `p` corrected for multiple testing: at
+most about 10% of the connections with `q < 0.1` are expected to be false positives. A small number of real differences
+may not reach a low `q`, so also check the first rows of the table.
 
-In the central brains of FlyWire and the male CNS, 269,000 connections are strong enough to compare. About
-5,500 of these have `q < 0.1`.
+In the central brains of FlyWire and the male CNS, 269,000 connections have enough synapses for this comparison. About
+5,500 of them have `q < 0.1`.
 
-As a check, we compared the two sides of each brain, judged by those of the other: 3 to 7% of the connections
-have `p < 0.05`, close to the 5% to expect without differences. Between the two brains, it is 14%. None has
-`q < 0.1` in this check, but that says little, as a single pair of groups finds none between the two brains
-either.
+As a control, we compared the left and right side of each brain, using the other brain as the baseline. Without real
+differences, 5% of the connections should have `p < 0.05`. The control gives 3 to 7%, and the comparison of the two
+brains 14%.
 
-### Relative to what?
+#### `ratio` and `fold`
 
-`fold` says how many times stronger a connection is than expected, which is relative to the other connections
-of its two types. `ratio` only accounts for the total size of the datasets. An example is pC1a, which has
-nearly three times as many synapses in the male CNS:
+`ratio` compares the synapse counts after correcting for the total number of synapses in each group. `fold` compares them
+with the `expected` count, and is therefore relative to the other connections of both types. The two can disagree. pC1a
+has almost three times as many synapses in the male CNS as in FlyWire, but its connection to itself has not changed:
 
-| pre | post | FlyWire (left, right) | male CNS | ratio | fold |
+| pre | post | FlyWire (left, right) | male CNS (left, right) | ratio | fold |
 |---|---|---|---|---|---|
 | pC1a | pC1a | 173, 181 | 194, 193 | 0.85 | 0.23 |
 
-This connection is about as strong in both brains, while most others of pC1a are stronger in the male. So it
-is weaker than expected. If a type changes that much, look at both numbers, and at the type as a whole.
-`scale="total"` makes `fold` the same as `ratio`.
+`ratio` is close to 1. `fold` is low, because the other connections of pC1a are much stronger in the male CNS. With
+`scale="total"`, `fold` is the same as `ratio`.
 
-### Choosing groups
+#### Choosing groups
 
-- Put both sides of *each* of the brains that you compare into `baseline`. Some brains are more
-  symmetric than others.
-- Compare two pairs of groups if you can. A single one finds much less.
-- Connections need at least `min_synapses` (10) in both brains together, for every pair. So one that is
-  strong on the left and nearly missing on the right of both brains is left out.
-- One dataset can have several times more synapses than the other, but compare two pairs then. A single one
-  finds hardly any differences in this case, and those in one direction more easily.
-- With only one side of a brain, such as in hemibrain, compare a single pair. The same group cannot be in two.
+- Include both sides of *each* brain in `baseline`. Some datasets are more symmetric than others.
+- Compare two pairs of groups if possible. A single pair has much less statistical power.
+- Each pair of groups needs at least `min_synapses` (10) synapses for a connection, in both brains combined. Connections
+  that are strong on the left but almost missing on the right side of both brains are therefore excluded.
+- If one dataset has several times more synapses than the other, always compare two pairs. Single pairs detect very few
+  differences in this case, and are biased towards one direction.
+- For hemibrain, compare only the right side. The same group cannot be used in two pairs.
 
-!!! warning "What a difference means"
+### `t_test`
 
-    With one brain of each sex, there is no way to tell apart what is due to sex, to the individual, to
-    age, or to how the data was made. Whatever is the same on both sides of a brain counts, including
-    wrong types. Look at the neurons before you draw conclusions.
+Berg _et al._ (2026), ["Sexual dimorphism in the complete _Drosophila_ male central nervous system
+connectome"](https://doi.org/10.1016/j.cell.2026.08.015), used a t-test to find dimorphic connections between FlyWire and
+the male CNS. `cc.t_test` implements this method:
 
-    The same goes for the definition of a side. It is not the same in all datasets, which is why
-    synapses from both sides are added up. `cc.type_connections(..., across=True)` keeps them apart.
+```python
+d = cc.t_test(w, FW, MCNS, min_synapses=(8, 11), scale=0.79)
+d[d.different]
+```
 
-    The yardstick is how much the two sides of one brain differ. Two brains of the same sex may well differ
-    more than that, but one brain of each sex cannot show it.
+1. The synapse counts of the male CNS are scaled by 0.79, because it has more synapses than FlyWire. By default, cocoa
+   uses the ratio of the total counts, which is 0.78 for the example above.
+2. The square roots of the counts are compared with a two-sample t-test. The left and right side of each brain are the
+   two samples.
+3. The p-values are corrected for multiple testing (Benjamini-Hochberg).
+4. A connection is `different` if the corrected p-value is at most 0.1 and the strength differs by at least 30%.
+   Connections with fewer than 8 synapses in FlyWire and fewer than 11 in the male CNS are considered noise.
 
-## What completeness explains
+Applied to the [published t-values](https://github.com/flyconnectome/2025malecns), steps 3 and 4 reproduce the published
+numbers. The synapse counts of `type_connections` agree with the published ones for about 95% of the connections. The
+results for a single connection can still differ from the paper:
 
-No dataset is complete. In hemibrain, FlyWire, the male CNS and MANC, only 40 to 45% of the postsynapses are
-on neurons that have been reconstructed. `cc.noise` shows what that does:
+- The paper assigned connections to the side of the *presynaptic* neuron. cocoa uses the postsynaptic neuron.
+- The paper included more neurons, such as sensory and visual projection neurons.
+- The paper then corrected the result by hand, based on whether the cell types are dimorphic. cocoa does not do this.
+
+### Why there are two methods
+
+A t-test with only two samples per brain cannot estimate the variance of a single connection reliably. If both sides
+happen to have the same count, the estimated variance is zero and the p-value is 0, even for weak connections. Berg
+_et al._ describe this limitation. They reviewed the results at the level of cell types, and suggest variance estimates
+for the whole population as an improvement. `cc.differences` implements this idea.
+
+We compared both methods on simulated brains with 62,000 connections, of which 6,500 differ, and on real data:
+
+| | `differences` | `t_test` |
+|---|---|---|
+| Simulation: differences found | 2,683 | 261 |
+| Simulation: of these, false positives | 11% | 54% |
+| Simulation without differences: connections found | 0 | 145 |
+| Left compared with right side, in FlyWire and the male CNS | 0 | 1,628 |
+| FlyWire compared with the male CNS (central brain) | 5,509 | 7,745 |
+
+846 connections are found by both methods. The connections found by `t_test` are weaker: their median is 21 synapses in all
+four groups combined, compared with 117 for `differences`. The simulation assumes that the variability
+between brains is the same as between the sides of a brain.
+
+!!! warning "Interpreting differences"
+
+    With one brain per sex, differences between the sexes cannot be distinguished from differences between individuals,
+    ages or methods of data acquisition. Two brains of the same sex may also differ more than the two sides of one brain.
+
+    Differences can also be caused by cell types that were defined differently in the two datasets. Always inspect the
+    neurons before drawing conclusions.
+
+    Datasets do not define the side of a neuron in the same way. By default, synapses from both sides are therefore added
+    up. `cc.type_connections(..., across=True)` counts connections within and between hemispheres separately.
+
+## Simulating completeness
+
+No connectome is complete. In hemibrain, FlyWire, the male CNS and MANC, only 40 to 45% of the postsynapses are on
+reconstructed neurons. The functions in `cc.noise` simulate the effect of completeness on the synapse counts. They are not
+part of the method of Berg _et al._, and are not suited to test for differences.
+
+`thin` randomly removes synapses. Use it to test whether a result, such as a clustering, depends on the completeness of
+the data:
 
 ```python
 male, female = (ds.client.fetch_roi_completeness() for ds in (co.MaleCNS(), co.FlyWire()))   # from neuPrint
 ids = mcns.ids
 n = cc.Neurons(co.MaleCNS(), ids, by_roi=True)
 
-fewer = cc.noise.thin(n.edges, seen=male, target=female)         # not more complete than FlyWire
-p = cc.align(cc.Neurons(co.MaleCNS(), ids, edges=fewer))         # use it like any other connections
+fewer = cc.noise.thin(n.edges, seen=male, target=female)         # reduce to the completeness of FlyWire
+p = cc.align(cc.Neurons(co.MaleCNS(), ids, edges=fewer))         # use the result like any other connections
 ```
 
-`thin` leaves out synapses at random. That is useful to see whether a result, such as clusters, depends on how
-complete the data is.
-
-`sample` answers another question: what could another reconstruction of the same brain look like? It first
-draws how many synapses may have been missed, given those that were seen, and then which of all of these
-would be found. Connections that were missed altogether stay missing, and those with only a few synapses
-come out somewhat too strong. Add up connections between types first, which is much faster and just as
-exact:
+`sample` simulates a second reconstruction of the same brain. It first draws the number of missed synapses based on the
+number of observed synapses, and then draws which of all synapses are found. Connections without any observed synapse
+remain missing, and the strength of connections with only a few synapses is overestimated. Sum up the connections between
+types first, which is much faster and gives the same result:
 
 ```python
 mapping = cc.GraphMapper().map(pd.concat([mcns.labels, fw.labels]))
@@ -137,9 +188,10 @@ draws = cc.noise.sample(types, seen=male, target=female, n=1000)
 draws.loc[("vLN27", "DM4_adPN")].quantile([0.025, 0.975])
 ```
 
-This is **not** enough to judge whether two brains differ. For connections of antennal lobe neurons with
-more than 10 expected synapses, 67% of those in FlyWire are outside the range that the simulation gives for
-95% of the cases. But so are 56 to 59% of those on the *other side of the same brain*. Brains vary for more
-reasons than synapses that were missed one by one, for example because whole branches are missing. The
-connection above has 52 synapses in the male CNS, for which the simulation gives 38 to 66 in FlyWire. It has
-105 there. Compared with how much left and right differ, that is nothing unusual (`p` = 0.2).
+This simulation underestimates the variability between brains. For connections of antennal lobe neurons with more than 10
+expected synapses, 67% of the FlyWire counts are outside the simulated 95% range. But this is also the case for 56 to 59%
+of the counts on the *other side of the same brain*. Missing synapses are therefore only one of several sources of
+variability. For example, reconstructions can also miss entire branches.
+
+The connection from vLN27 to DM4_adPN has 52 synapses in the male CNS. The simulated range for FlyWire is 38 to 66, and the
+actual count is 105. Compared with the variability between left and right, this is not unusual (`p` = 0.2).

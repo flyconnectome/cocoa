@@ -18,14 +18,13 @@ SITE = "https://flyconnectome.github.io/bigclust-web/"
 
 
 def show(path: str | Path, *, browser: bool = True) -> str:
-    """Open a saved project in the browser with bigclust. Returns the address.
+    """Open a saved project in bigclust, in the browser. Returns the URL.
 
-    Nothing is uploaded: the project is served to your own computer only, for as long as Python
-    runs.
+    No data is uploaded. The project is served from your own computer while Python is running.
 
     Args:
         path: The folder of the project.
-        browser: Whether to open the browser. Otherwise, only the address is returned.
+        browser: Open the browser. If False, only return the URL.
     """
     folder = Path(path).expanduser()
     if not (folder / "info").is_file():

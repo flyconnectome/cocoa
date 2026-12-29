@@ -1,13 +1,13 @@
 # Coming from version 0.3
 
-Version 1.0 is used differently, and old code does not run with it. To keep using the old version:
+The interface has changed completely in version 1.0. Code for version 0.3 no longer works. To install the old version:
 
 ```bash
 pip install git+https://github.com/flyconnectome/cocoa.git@v0.3.1
 ```
 
-What was one large `Clustering` is now a [`Project`][cocoa.Project] with a step for each result. Data
-is fetched by [connecto](https://schlegelp.github.io/connecto/).
+[`Project`][cocoa.Project] replaces the `Clustering` class, with one method per analysis step.
+[connecto](https://schlegelp.github.io/connecto/) now fetches the data.
 
 | 0.3 | 1.0 |
 |---|---|
@@ -28,20 +28,20 @@ is fetched by [connecto](https://schlegelp.github.io/connecto/).
 | `GroundTruthModel(ds).compile().sample(...)` | `cc.noise.sample(...)` or `cc.noise.thin(...)` |
 | `cc.GraphMapper(a, b).compile().mappings_` | `cc.GraphMapper().map(pd.concat([a.labels, b.labels]))` |
 
-## What is different in the results
+## Changes in the results
 
-- **FlyWire** has the newer "Princeton" synapses. `co.FlyWire(synapses="buhmann")` has those that the
-  publications of 2024 are based on.
-- **Labels**: names from other datasets that do not fit the type of a neuron are
-  [ignored](concepts.md#finding-shared-labels). `cc.GraphMapper(min_share=0)` uses all of them, as before.
-- **BANC** neurons are also matched by the names of matching types in other datasets.
-- **Groups** are only used for neurons without a type, if there is a single dataset.
-  `cc.GraphMapper(prefer_groups=True)` prefers them, as before.
-- **Clusters** come from a dendrogram that only knows the most similar neurons. In our tests, they
-  agree with known types as well as those from all distances.
-- **`cn_frac`** is lower, as small fragments of neurons count as partners.
+- **FlyWire** now uses the newer "Princeton" synapses. Use `co.FlyWire(synapses="buhmann")` for the synapses that were
+  used in the 2024 publications.
+- **Labels** from other datasets that are likely to be errors are [ignored](concepts.md#finding-shared-labels).
+  `cc.GraphMapper(min_share=0)` restores the old behaviour.
+- **BANC** neurons are also matched by their annotated types in other datasets.
+- **Groups** are only used for neurons without a type when analysing a single dataset.
+  `cc.GraphMapper(prefer_groups=True)` restores the old behaviour.
+- **Clusters** are based on a dendrogram of nearest neighbours instead of all distances. In our tests, both agreed equally
+  well with known cell types.
+- **`cn_frac`** is lower, because small fragments now count as partners.
 
-## What is gone
+## Removed features
 
-The models of flow, and assigning synapses of fragments to the nearest neuron
-(`PotentialConnectivityModel`). The last version with them is 0.3.1.
+The flow models and `PotentialConnectivityModel`, which assigned synapses of fragments to the nearest neuron. They are
+still available in version 0.3.1.
