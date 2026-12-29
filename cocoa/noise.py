@@ -1,0 +1,138 @@
+"""What a connectome would look like if it had been reconstructed more, or less, completely.
+
+Use this to see how much of a result depends on the completeness of the data, for example by making
+features and clusters from simulated connections. To judge whether connections differ between two
+connectomes, use `cocoa.differences`: incomplete data explains only a small part of how much even
+the two sides of one brain differ.
+"""
+
+import re
+
+from collections.abc import Mapping
+
+import numpy as np
+import pandas as pd
+
+__all__ = ["sample", "upscale"]
+
+Completeness = float | Mapping | pd.Series | pd.DataFrame
+
+
+def upscale(edges: pd.DataFrame, seen: Completeness) -> pd.DataFrame:
+    """The synapses to expect if all of them had been found.
+
+    ```python
+    seen = co.Hemibrain().client.fetch_roi_completeness()
+    cc.noise.upscale(n.edges, seen)
+    ```
+
+    Args:
+        edges: Connections with the columns `pre`, `post` and `weight`. Also with `roi` if `seen`
+            differs between neuropils, as from `Neurons(..., by_roi=True)`.
+        seen: Which fraction of the synapses was found: a number, or one for each neuropil. Also the
+            table that neuPrint has. A synapse is only found if the neurons at both of its ends
+            were, so the fractions for pre- and postsynapses are multiplied then.
+
+    Returns:
+        A table with `pre`, `post` and `weight`, summed over neuropils. The weights have decimals.
+    """
+    edges = edges.assign(weight=edges.weight / _per_edge(edges, seen))
+    return edges.groupby(["pre", "post"], as_index=False, observed=True).weight.sum()
+
+
+def sample(
+    edges: pd.DataFrame,
+    *,
+    seen: Completeness = 1.0,
+    target: Completeness,
+    false: float = 0.0,
+    n: int | None = None,
+    seed: int | None = 0,
+) -> pd.DataFrame:
+    """Draw the connections that would have been found at another completeness.
+
+    ```python
+    male, female = (d.client.fetch_roi_completeness() for d in (co.MaleCNS(), co.FlyWire()))
+    n = cc.Neurons(co.MaleCNS(), ids, by_roi=True)
+    fewer = cc.noise.sample(n.edges, seen=male, target=female)
+    p = cc.align(cc.Neurons(co.MaleCNS(), ids, edges=fewer))
+    ```
+
+    First, it draws how many synapses were missed, given those that were seen, and then which of all
+    of these would be found. Connections that were missed altogether stay unknown.
+
+    Args:
+        edges: Connections with the columns `pre`, `post` and `weight`, and `roi` if completeness
+            differs between neuropils. Neurons can also be types.
+        seen: Which fraction of the synapses was found in this data. See `upscale`.
+        target: Which fraction is to be found. Multiply it with the fraction of synapses
+            that a detector finds, if that differs, too.
+        false: Synapses to add that do not exist, as a fraction of those that are found. They are added
+            to connections in proportion to their strength.
+        n: How many times to draw. A single time if left out.
+        seed: For the random numbers. The same seed gives the same result.
+
+    Returns:
+        A table like `edges`, without neuropils. With `n`, one column of synapses for each draw
+        instead, and `pre` and `post` as the index.
+    """
+    weight = edges.weight.to_numpy()
+    if (weight != np.round(weight)).any():
+        raise ValueError("Synapses can only be drawn from whole numbers. Use the original connections.")
+    if not 0 <= false < 1:
+        raise ValueError(f"`false` must be a fraction from 0 to 1, not {false}.")
+    weight, seen, target = weight.astype(np.int64), _per_edge(edges, seen), _per_edge(edges, target)
+    pairs = edges.groupby(["pre", "post"], observed=True, sort=False)
+    group = pairs.ngroup().to_numpy()
+    index = pairs.size().index
+    random = np.random.default_rng(seed)
+
+    draws = np.empty((len(index), n or 1), dtype=np.int32)
+    for i in range(draws.shape[1]):
+        # On average, this makes the total weight / seen
+        missed = random.negative_binomial(np.maximum(weight, 1), seen) * (weight > 0)
+        found = random.binomial(weight + missed, target)
+        if false:
+            found = found + random.poisson(weight / seen * target * false)
+        draws[:, i] = np.bincount(group, found, len(index))
+    if n is not None:
+        return pd.DataFrame(draws, index)
+    result = index.to_frame(index=False).assign(weight=draws[:, 0])
+    return result[result.weight > 0].reset_index(drop=True)
+
+
+def _per_edge(edges, completeness) -> np.ndarray:
+    """The completeness of the neuropil of each connection."""
+    if isinstance(completeness, (int, float)):
+        found = np.full(len(edges), float(completeness))
+    else:
+        if "roi" not in edges:
+            raise ValueError(
+                "Completeness differs between neuropils, but the connections do not say where they are. "
+                "Use `Neurons(..., by_roi=True)`, or a single number."
+            )
+        table, average = completeness, None
+        if isinstance(completeness, pd.DataFrame):
+            if missing := {"roi", "roipre", "roipost", "totalpre", "totalpost"} - set(completeness):
+                raise ValueError(f"The table of completeness has no column {', '.join(sorted(missing))}.")
+            table = completeness.drop_duplicates("roi").set_index("roi")
+            table = table[(table.roipre > 0) & (table.roipost > 0)]
+
+            def fraction(x):
+                return (x.roipre / x.totalpre) * (x.roipost / x.totalpost)
+
+            average, table = fraction(table.sum()), fraction(table)
+        table = pd.Series(table, dtype=float)
+        table = table[~table.index.map(_plain).duplicated()]
+        table.index = table.index.map(_plain)
+        found = edges.roi.astype(object).map(_plain, na_action="ignore").map(table).astype(float)
+        # Such as "NotPrimary", for synapses that are in no neuropil
+        found = found.fillna(table.mean() if average is None else average).to_numpy()
+    if len(found) and not (0 < found.min() and found.max() <= 1):
+        raise ValueError("Completeness must be a fraction, above 0 and up to 1.")
+    return found
+
+
+def _plain(roi) -> str:
+    """Neuropils have different names on different servers: "MB_CA_R" is "CA(R)"."""
+    return re.sub(r"_([LR])$", r"(\1)", str(roi).removeprefix("MB_"))
