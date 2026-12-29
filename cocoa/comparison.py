@@ -2,13 +2,13 @@
 
 import itertools
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
 
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, csr_matrix
 from scipy.stats import false_discovery_control
 
 from .alignment import match
@@ -18,13 +18,15 @@ from .labels import as_list
 from .mapping import GraphMapper
 from .neurons import Neurons
 
-__all__ = ["agreement", "compare", "differences", "label_edges"]
+__all__ = ["agreement", "differences", "label_edges", "type_connections"]
 
 # Types with few synapses count as much as this many with the ratio of the whole datasets
 PRIOR = 50
+# Connections with this many synapses count half as much for the factor of a type as weak ones
+STRONG = 30
 
 
-def compare(
+def type_connections(
     *neurons: Neurons,
     split_by: str | None = None,
     across: bool = False,
@@ -34,7 +36,7 @@ def compare(
     """Count the synapses between types, side by side for several connectomes.
 
     ```python
-    w = cc.compare(fw, mcns, split_by="side")
+    w = cc.type_connections(fw, mcns, split_by="side")
     w.loc[("vLN27", "DM4_adPN")]
     ```
 
@@ -60,7 +62,7 @@ def compare(
     table, _, mapping, _ = match(neurons, split_by, mapper)
     if split_by == "side":
         table = table[table.side != "center"]
-    groups = pd.unique(table.group)
+    groups = table.groupby("dataset", sort=False).group.unique().map(sorted).explode().to_numpy()
     table = table.merge(mapping.rename(columns={"label": "type"}), on=["dataset", "id"])
     # Without neurons of a type, there is nothing to compare
     everywhere = table.groupby("type").group.nunique() == len(groups)
@@ -85,7 +87,8 @@ def compare(
             other = across & (pre.group_code.to_numpy()[i] != group)
             a, b = pre.type_code.to_numpy()[i], post.type_code.to_numpy()[j]
             key = (a * len(types) + b) * 2 + other
-            parts.append(pd.DataFrame({"key": key, "group": group, "weight": weight}))
+            part = pd.DataFrame({"key": key, "group": group, "weight": weight})
+            parts.append(part.groupby(["key", "group"], as_index=False).weight.sum())
     found = pd.concat(parts, ignore_index=True)
     row, keys = pd.factorize(found.key, sort=True)
     X = coo_matrix((found.weight, (row, found.group)), (len(keys), len(groups))).toarray()
@@ -124,24 +127,21 @@ def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame)
         if "dataset" in labels and labels.dataset.nunique() > 1:
             raise ValueError("The labels are from several datasets, and IDs can be in more than one. Select one.")
         labels = with_ids(labels, "labels").drop_duplicates("id").set_index("id").label
-    labels = pd.Series(labels, dtype=object).dropna()
-    codes, names = pd.factorize(labels, sort=True)
-    known, parts = pd.Index(labels.index), []
+    labels = pd.Series(labels, dtype=object).astype("category")
     by = ["pre", "post", *(["roi"] if "roi" in edges else [])]
-    for part in slices(edges):
-        part = part[part.pre.isin(known) & part.post.isin(known)]
-        part = part.assign(pre=codes[known.get_indexer(part.pre)], post=codes[known.get_indexer(part.post)])
-        parts.append(part.groupby(by, as_index=False, observed=True).weight.sum())
-    result = pd.concat(parts, ignore_index=True)
-    result = result.groupby(by, as_index=False, observed=True).weight.sum() if len(parts) > 1 else result
-    return result.assign(pre=names.take(result.pre), post=names.take(result.post))
+
+    def add_up(part):
+        return part.groupby(by, as_index=False, observed=True).weight.sum()
+
+    parts = [add_up(part.assign(pre=part.pre.map(labels), post=part.post.map(labels))) for part in slices(edges)]
+    return add_up(pd.concat(parts)).astype({"pre": object, "post": object})
 
 
 def agreement(weights: pd.DataFrame, *, bins: list[float] | None = None) -> pd.DataFrame:
     """How often a connection of a given strength is found again, and how strong it is there.
 
     Args:
-        weights: From `compare`.
+        weights: From `type_connections`.
         bins: Limits of the classes of strength. By default 1, 2, 3, 4, 5, 10, 20, 50 and 100.
 
     Returns:
@@ -151,7 +151,7 @@ def agreement(weights: pd.DataFrame, *, bins: list[float] | None = None) -> pd.D
         where missing connections count as 0.
     """
     limits = [0, *(bins or [1, 2, 3, 4, 5, 10, 20, 50, 100]), np.inf]
-    rows = []
+    parts = {}
     for a, b in itertools.permutations(weights.columns, 2):
         there = weights[weights[a] > 0]
         up_to = pd.cut(there[a], limits, labels=limits[1:]).astype(float).rename("up_to")
@@ -160,17 +160,16 @@ def agreement(weights: pd.DataFrame, *, bins: list[float] | None = None) -> pd.D
         quantiles.columns = ["q05", "q25", "median", "q75", "q95"]
         found = (there[b] > 0).groupby(up_to).mean()
         part = pd.concat({"connections": other.size(), "found": found, "mean": other.mean()}, axis=1)
-        rows.append(part.join(quantiles).reset_index().assign(reference=a, other=b))
-    result = pd.concat(rows, ignore_index=True)
-    return result[["reference", "other", *(c for c in result if c not in ("reference", "other"))]]
+        parts[a, b] = part.join(quantiles)
+    return pd.concat(parts, names=["reference", "other"]).reset_index()
 
 
 def differences(
     weights: pd.DataFrame,
-    a: str | list[str],
-    b: str | list[str],
+    a: str | Sequence[str],
+    b: str | Sequence[str],
     *,
-    baseline: list[tuple[str, str]],
+    baseline: Sequence[Sequence[str]],
     scale: str = "types",
     min_synapses: int = 10,
 ) -> pd.DataFrame:
@@ -180,12 +179,9 @@ def differences(
     difference is compared with those between two such groups, for connections of similar strength.
 
     ```python
-    cc.differences(
-        w,
-        ["flywire_left", "flywire_right"],
-        ["malecns_left", "malecns_right"],
-        baseline=[("flywire_left", "flywire_right"), ("malecns_left", "malecns_right")],
-    )
+    fw, mcns = ["flywire_left", "flywire_right"], ["malecns_left", "malecns_right"]
+    d = cc.differences(w, fw, mcns, baseline=[fw, mcns])
+    d[d.q < 0.1]
     ```
 
     With both sides of each brain, only differences that are there on both sides count. That finds
@@ -195,26 +191,31 @@ def differences(
     age, how the data was made, or mistakes in types that are the same on both sides.
 
     Args:
-        weights: From `compare`.
+        weights: From `type_connections`.
         a: The first group, as the name of a column, or several that are to agree.
         b: The groups to compare them with, in the same order.
-        baseline: Pairs of groups that should be the same, such as both sides of each brain. At
-            least as many as there are groups in `a`.
+        baseline: Pairs of groups that should be the same. Use both sides of each of the brains that
+            are compared, as some brains are more symmetric than others.
         scale: What to expect if a connection is the same in both. "types" accounts for how many
-            synapses its two types have in total, which differs with the completeness of a
+            synapses its two types have with others, which differs with the completeness of a
             dataset and with the number of neurons. "total" only does so for whole groups.
-        min_synapses: Leave out connections with fewer than this in both groups together.
+        min_synapses: Leave out connections with fewer than this in `a` and `b` together, in any
+            of the pairs.
 
     Returns:
         One row per connection, the most unusual first:
 
             - the synapses in all groups
-            - `expected`: the synapses in `b` to expect from those in `a`
-            - `fold`: how many times stronger it is than expected
+            - `ratio`: how many times stronger it is in `b`, if the groups had equally many synapses
+            - `expected`: the synapses in `b` to expect from those in `a`, given `scale`
+            - `fold`: how many times stronger it is than expected. With "types", this is relative to
+              the other connections of its types: if a type doubles all but one of its connections,
+              that one has a `fold` of 0.5. Compare it with `ratio`
             - `p`: the fraction of connections in the baseline that differ at least as much. It is 1 if
               one side is stronger and the other one weaker than expected
-            - `q`: the fraction of false findings to expect among all rows up to this one. With only
-              a few thousand connections, it cannot get small, however large a difference is
+            - `q`: the largest fraction of false findings to expect among all rows up to this one. A few
+              differences alone cannot reach a small `q`, however large they are. So look at the
+              first rows, too
     """
     a, b = as_list(a), as_list(b)
     for name in {*a, *b, *itertools.chain(*baseline)}:
@@ -228,26 +229,30 @@ def differences(
         raise ValueError(f"`scale` must be types or total, not {scale!r}.")
 
     usual = [_deviation(weights, *pair, scale) for pair in baseline]
-    spread = _usual_spread(usual, min_synapses)
-    usual = [_Deviation(n, z / spread(n), None) for n, z, _ in usual]
-    null = []
-    for some in itertools.combinations(usual, len(a)):
-        strong = np.min([d.n for d in some], axis=0) >= min_synapses
-        # The sign of a difference between two sides means nothing, so all combinations are as likely
-        for signs in itertools.product((1, -1), repeat=len(some) - 1):
-            null.append(_agreed([s * d.z[strong] for s, d in zip((1, *signs), some)]))
-    null = np.sort(np.concatenate(null))
-
     found = [_deviation(weights, *pair, scale) for pair in zip(a, b)]
-    keep = np.min([d.n for d in found], axis=0) >= min_synapses
-    unusual = _agreed([(d.z / spread(d.n))[keep] for d in found])
+    spread = _usual_spread(usual, min_synapses)
+    usual, found = ([d._replace(z=d.z / spread(d.n)) for d in some] for some in (usual, found))
+    # Connections that vary much in one brain do so in others, so pairs are combined connection by
+    # connection. Only the direction is independent, as nothing makes the left side the stronger one
+    null = np.sort(np.concatenate([
+        _agreed(some, min_synapses, (1, *signs))[1]
+        for some in itertools.combinations(usual, len(a))
+        for signs in itertools.product((1, -1), repeat=len(a) - 1)
+    ]))
+    keep, unusual = _agreed(found, min_synapses)
     # Rounding must not decide between equal ones
     p = (len(null) - np.searchsorted(null, unusual - 1e-9) + 1) / (len(null) + 1)
 
-    x, y = weights[a].to_numpy(float)[keep], weights[b].to_numpy(float)[keep].sum(axis=1)
+    x, y = (weights[some].to_numpy(float)[keep] for some in (a, b))
     expected = (x * np.stack([d.ratio[keep] for d in found], axis=1)).sum(axis=1)
+    overall = (x * [d.overall for d in found]).sum(axis=1)
+    y = y.sum(axis=1)
     result = weights.loc[keep, [*a, *b]].assign(
-        expected=expected, fold=(y + 0.5) / (expected + 0.5), p=p, q=false_discovery_control(p) if len(p) else p
+        ratio=(y + 0.5) / (overall + 0.5),
+        expected=expected,
+        fold=(y + 0.5) / (expected + 0.5),
+        p=p,
+        q=false_discovery_control(p) if len(p) else p,
     )
     return result.iloc[np.argsort(-unusual, kind="stable")]
 
@@ -255,37 +260,41 @@ def differences(
 class _Deviation(NamedTuple):
     """How far connections are from what is expected.
 
-    `n` is the number of synapses in both groups, `z` the deviation in units of chance, and `ratio`
-    how many times stronger the connection should be in the second group.
+    `n` is the number of synapses in both groups, `z` the deviation in units of chance, `ratio` how
+    many times stronger the connection should be in the second group, and `overall` how many times
+    more synapses that group has.
     """
 
     n: np.ndarray
     z: np.ndarray
-    ratio: np.ndarray | None
+    ratio: np.ndarray
+    overall: float
 
 
 def _deviation(weights, a, b, scale) -> _Deviation:
     x, y = weights[a].to_numpy(float), weights[b].to_numpy(float)
-    overall = y.sum() / x.sum()
+    n, overall = x + y, y.sum() / x.sum()
     ratio = np.full(len(x), overall)
     if scale == "types":
-        codes = [weights.index.codes[weights.index.names.index(level)] for level in ("pre", "post")]
-        factors = [np.ones(c.max() + 1) for c in codes]
-
-        def expected(k):
-            """From the total and the factors of the other types."""
-            return x * overall * factors[1 - k][codes[1 - k]]
-
+        # A factor for each type, so that its connections have the expected strength on average.
+        # Strong ones vary more, and one that is different must not decide for all others.
+        weight = 1 / (1 + n / STRONG)
+        pre, post = (weights.index.codes[weights.index.names.index(level)] for level in ("pre", "post"))
+        X = csr_matrix((weight * x * overall, (pre, post)))
+        sides = [(X, pre, post), (X.T.tocsr(), post, pre)]
+        there = [np.bincount(codes, weight * y, X.shape[k]) for k, (_, codes, _) in enumerate(sides)]
+        factors = [np.ones(size) for size in X.shape]
         for _ in range(10):
-            for k in (0, 1):
-                factors[k] = (np.bincount(codes[k], y) + PRIOR) / (np.bincount(codes[k], expected(k)) + PRIOR)
-        for k in (0, 1):
+            for k, (expected, _, _) in enumerate(sides):
+                factors[k] = (there[k] + PRIOR) / (expected @ factors[1 - k] + PRIOR)
+        for k, (expected, codes, others) in enumerate(sides):
             # Without the connection itself, which would hide its own difference
-            there, usual = (np.bincount(codes[k], v)[codes[k]] - v for v in (y, expected(k)))
-            ratio = ratio * (there + PRIOR) / (usual + PRIOR)
-    n, share = x + y, ratio / (1 + ratio)
+            rest = there[k][codes] - weight * y
+            usual = (expected @ factors[1 - k])[codes] - weight * x * overall * factors[1 - k][others]
+            ratio = ratio * (rest + PRIOR) / (np.maximum(usual, 0) + PRIOR)
+    share = ratio / (1 + ratio)
     chance = np.sqrt(np.maximum(n * share * (1 - share), 1e-9))
-    return _Deviation(n, (y - n * share) / chance, ratio)
+    return _Deviation(n, (y - n * share) / chance, ratio, overall)
 
 
 def _usual_spread(usual, min_synapses, size=500):
@@ -312,8 +321,12 @@ def _usual_spread(usual, min_synapses, size=500):
     return usual_at
 
 
-def _agreed(deviations) -> np.ndarray:
-    """The smallest deviation if all are in the same direction, and 0 otherwise."""
-    z = np.stack(deviations)
-    same = (z > 0).all(axis=0) | (z < 0).all(axis=0)
-    return np.where(same, np.abs(z).min(axis=0), 0)
+def _agreed(some, min_synapses, signs=1) -> tuple[np.ndarray, np.ndarray]:
+    """Which connections are strong enough in all pairs, and the smallest deviation of each of these.
+
+    It is 0 if not all have the same direction, after some are turned around by `signs`.
+    """
+    strong = np.min([d.n for d in some], axis=0) >= min_synapses
+    z = np.stack([d.z[strong] for d in some], axis=1) * signs
+    same = (z > 0).all(axis=1) | (z < 0).all(axis=1)
+    return strong, np.where(same, np.abs(z).min(axis=1), 0)

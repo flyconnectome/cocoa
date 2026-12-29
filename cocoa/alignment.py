@@ -81,7 +81,9 @@ def match(neurons, split_by, mapper):
     if mapper is None:
         mapper = GraphMapper()
     mapped = not isinstance(mapper, GraphMapper)
-    tables = [_table(n, split_by, mapped) for n in neurons]
+    tables = []
+    for n in neurons:  # not in a comprehension, which would be one more level for warnings before Python 3.12
+        tables.append(_table(n, split_by, mapped))
     table = pd.concat(tables, ignore_index=True)
     if table.duplicated(["dataset", "id"]).any():
         raise ValueError("Some neurons are in several of the sets of neurons. Remove one of them.")

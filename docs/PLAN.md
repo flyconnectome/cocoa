@@ -267,8 +267,8 @@ What was learned:
 
 ### 6. Return of the parked parts
 
-- [x] Comparison functions: `compare`, `agreement`, `differences`, `label_edges`.
-- [x] Noise models: `noise.sample` and `noise.upscale`.
+- [x] Comparison functions: `type_connections`, `agreement`, `differences`, `label_edges`.
+- [x] Noise models: `noise.thin`, `noise.sample` and `noise.upscale`.
 - [ ] Assigning synapses of fragments to the nearest neuron (`PotentialConnectivityModel` in 0.3).
   Not started. It needs the positions of all synapses.
 
@@ -279,8 +279,11 @@ What was learned, from the central brains of FlyWire and the male CNS (269,000 c
   connections different, also between the two sides.
 - Left and right are a fair yardstick across brains: judged by the other brain, 3 to 7% of the
   differences between both sides are below p = 0.05, and 0.07 to 0.15% below 0.001.
-- One side alone singles out no connection between the two brains (q < 0.1). Both sides
-  together single out about 4,000, and none for left against right.
+- One side alone singles out hardly any connection between the two brains (q < 0.1). Both sides
+  together single out about 4,700. For the two sides of one brain, judged by the other, it is none.
+- An independent check with simulations found that strong connections decided too much what was expected for
+  the others of a type: 17 to 25% of the findings were false instead of 10%. They now count less, and
+  7 to 11% are false.
 - Scaling by the total of both types explains about half of the excess variance between brains. It makes
   completeness per neuropil unnecessary for this.
 - The prototype took the scaled up number of synapses as certain, and so underestimated the spread:

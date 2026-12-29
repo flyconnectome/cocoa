@@ -23,9 +23,9 @@ is fetched by [connecto](https://schlegelp.github.io/connecto/).
 | `cl.to_table(clusters=...)` | `p.table()` |
 | `cl.plot_umap()` | `p.embed()`, then `p.embeddings["connectivity"]` or `p.show()` |
 | `cl.to_bigclust_project(path)` | `p.save(path)` |
-| `cc.Comparison(a, b).compile().adj_` | `cc.compare(a, b)`, see [Comparing connections](comparing.md) |
+| `cc.Comparison(a, b).compile().adj_` | `cc.type_connections(a, b)`, see [Comparing connections](comparing.md) |
 | `comp.plot_edge_prob()`, `comp.plot_pairwise_edgeweights()` | `cc.agreement(w)` |
-| `GroundTruthModel(ds).compile().sample(...)` | `cc.noise.sample(...)` |
+| `GroundTruthModel(ds).compile().sample(...)` | `cc.noise.sample(...)` or `cc.noise.thin(...)` |
 | `cc.GraphMapper(a, b).compile().mappings_` | `cc.GraphMapper().map(pd.concat([a.labels, b.labels]))` |
 
 ## What is different in the results

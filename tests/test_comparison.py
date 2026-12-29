@@ -6,8 +6,8 @@ import pytest
 
 import cocoa as cc
 
-SIDES = [("x_left", "x_right"), ("y_left", "y_right")]
-LEFT, RIGHT = ["x_left", "x_right"], ["y_left", "y_right"]
+X, Y = ["x_left", "x_right"], ["y_left", "y_right"]
+SIDES = [X, Y]
 
 
 def brain(name, seed, n_types=100, change=None, complete=1.0):
@@ -34,10 +34,10 @@ def brain(name, seed, n_types=100, change=None, complete=1.0):
 def weights():
     """In y, T3 has no connections with 20 of the 100 types, and only half of the synapses were found."""
     y = brain("y", 2, change=((3, slice(5, 25)), 0), complete=0.5)
-    return cc.compare(brain("x", 1), y, split_by="side", verbose=False)
+    return cc.type_connections(brain("x", 1), y, split_by="side", verbose=False)
 
 
-# ----------------------------------------------------------------------- compare
+# -------------------------------------------------------------- type_connections
 
 
 def small(name, edges, sides=("left", "left", "right", "right"), types=("A", "B", "A", "B"), **kwargs):
@@ -49,25 +49,26 @@ def small(name, edges, sides=("left", "left", "right", "right"), types=("A", "B"
 def test_synapses_between_types():
     x = small("x", [(1, 2, 5), (3, 4, 6), (1, 4, 1), (2, 1, 2)])
     y = small("y", [(1, 2, 7), (9, 2, 100)])  # neuron 9 was not chosen
-    w = cc.compare(x, y, verbose=False)
+    with pytest.warns(UserWarning, match="2 of 4 neurons in 'y' have no connections"):
+        w = cc.type_connections(x, y, verbose=False)
     assert w.to_dict("index") == {("A", "B"): {"x": 12, "y": 7}, ("B", "A"): {"x": 2, "y": 0}}
     assert w.index.names == ["pre", "post"]
 
 
 def test_sides_are_those_of_the_postsynaptic_neuron():
     x = small("x", [(1, 2, 5), (3, 4, 6), (1, 4, 1), (2, 1, 2)])
-    w = cc.compare(x, split_by="side", verbose=False)
+    w = cc.type_connections(x, split_by="side", verbose=False)
     assert w.to_dict("index") == {
         ("A", "B"): {"x_left": 5, "x_right": 7}, ("B", "A"): {"x_left": 2, "x_right": 0}
     }
-    w = cc.compare(x, split_by="side", across=True, verbose=False)
+    w = cc.type_connections(x, split_by="side", across=True, verbose=False)
     assert w.loc[("A", "B", True)].tolist() == [0, 1] and w.loc[("A", "B", False)].tolist() == [5, 6]
     # Also if the sides were chosen one by one
     ann, edges = x.annotations, x.edges
     left, right = (
         cc.Neurons("x", ann.id[ann.side == s], edges=edges, annotations=ann, labels="type", name=s) for s in ("left", "right")
     )
-    apart = cc.compare(left, right, across=True, verbose=False)
+    apart = cc.type_connections(left, right, across=True, verbose=False)
     np.testing.assert_array_equal(apart, w)
 
 
@@ -75,13 +76,13 @@ def test_only_types_that_all_groups_have(capsys):
     """Otherwise, a connection would be missing because the neurons are."""
     x = small("x", [(1, 2, 5), (3, 4, 6), (5, 4, 9), (6, 4, 9)], ("left", "left", "right", "right", "right", "center"),
               ("A", "B", "A", "B", "C", "A"))
-    w = cc.compare(x, split_by="side")
+    w = cc.type_connections(x, split_by="side")
     assert list(w.index) == [("A", "B")] and w.iloc[0].tolist() == [5, 6]
     assert "x_right: 2 neurons, with 25% of their input synapses" in capsys.readouterr().out
     # y has a neuron, but none with a type that x has
     y = cc.Neurons("y", [2], edges=pd.DataFrame({"pre": [1], "post": [2], "weight": [1]}), labels={1: "A", 2: "Z"})
     with pytest.raises(ValueError, match="None of the types have neurons in all of x, y"):
-        cc.compare(x, y, verbose=False)
+        cc.type_connections(x, y, verbose=False)
 
 
 def test_connections_between_labels():
@@ -112,21 +113,23 @@ def test_agreement():
     g = g[g.reference == "a"].set_index("up_to")
     assert g.connections.tolist() == [3, 1, 1] and g.found.round(2).tolist() == [0.67, 1, 1]
     assert g["mean"].tolist() == [1, 4, 60] and g["median"].tolist() == [1, 4, 60]
-    assert len(cc.agreement(w)) == 5 + 6 - 1 or cc.agreement(w).connections.sum() == 10
+    assert cc.agreement(w).connections.sum() == 10
 
 
 # ------------------------------------------------------------------- differences
 
 
 def test_real_differences_are_found(weights):
-    d = cc.differences(weights, LEFT, RIGHT, baseline=SIDES)
+    d = cc.differences(weights, X, Y, baseline=SIDES)
     lost = pd.MultiIndex.from_product([["T3"], [f"T{i}" for i in range(5, 25)]])
     strong = d[d.index.isin(lost) & (d.expected > 30)]
     assert len(strong) > 2 and (strong.p < 0.001).all() and (strong.fold < 0.1).all()
     assert d.index[:2].isin(lost).all() and d.p.is_monotonic_increasing
+    # It is that much weaker whatever else changes, and `ratio` says so without the other connections
+    assert (strong.ratio < 0.1).all()
     # Half of the synapses is what to expect in y
-    usual = d.drop(index="T3")
-    assert usual.expected.sum() == pytest.approx(usual[LEFT].sum().sum() / 2, rel=0.1)
+    usual = d[d.index.get_level_values("pre") != "T3"]
+    assert usual.expected.sum() == pytest.approx(usual[X].sum().sum() / 2, rel=0.1)
     assert usual.fold[usual.expected > 50].median() == pytest.approx(1, abs=0.1)
 
 
@@ -144,10 +147,59 @@ def test_types_with_more_neurons_in_one_dataset():
     rng = np.random.default_rng(0)
     pairs = pd.MultiIndex.from_product([[f"T{i}" for i in range(50)]] * 2, names=["pre", "post"])
     strength = rng.gamma(1, 50, 2500)
-    w = pd.DataFrame({c: rng.poisson(strength) for c in [*LEFT, *RIGHT]}, pairs)
-    w.loc["T7", RIGHT] = w.loc["T7", RIGHT].to_numpy() * 4
-    assert (cc.differences(w, LEFT, RIGHT, baseline=SIDES).loc["T7"].p < 0.01).mean() < 0.1
-    assert (cc.differences(w, LEFT, RIGHT, baseline=SIDES, scale="total").loc["T7"].p < 0.01).mean() > 0.8
+    w = pd.DataFrame({c: rng.poisson(strength) for c in [*X, *Y]}, pairs)
+    w.loc["T7", Y] = w.loc["T7", Y].to_numpy() * 4
+    assert (cc.differences(w, X, Y, baseline=SIDES).loc["T7"].p < 0.01).mean() < 0.1
+    assert (cc.differences(w, X, Y, baseline=SIDES, scale="total").loc["T7"].p < 0.01).mean() > 0.8
+
+
+def brains(change, seed=0, n_types=300):
+    """Connections of two brains whose sides vary, where some are really different (`change`)."""
+    rng = np.random.default_rng(seed)
+    index = pd.MultiIndex.from_product([[f"T{i}" for i in range(n_types)]] * 2, names=["pre", "post"])
+    strength = np.exp(rng.normal(2, 1.7, len(index)))
+    spread = 1.5 / strength.clip(3) ** 0.35  # weak ones vary more
+    changed = np.where(rng.random(len(index)) < change, rng.choice([0.2, 5], len(index)), 1)
+    factors = {}
+    for name in ("x", "y"):
+        size = np.exp(rng.normal(0, 0.3, (2, n_types)))
+        factors[name] = np.outer(*size).ravel() * (changed if name == "y" else 1)
+    w = {c: rng.poisson(strength * factors[c[0]] * rng.gamma(1 / spread**2, spread**2)) for c in (*X, *Y)}
+    return pd.DataFrame(w, index), changed != 1
+
+
+def test_findings_are_as_reliable_as_promised():
+    """Strong connections that changed used to shift what was expected for all others of their types."""
+    w, changed = brains(0.1)
+    d = cc.differences(w, X, Y, baseline=SIDES)
+    found = d[d.q < 0.1]
+    wrong = ~pd.Series(changed, w.index).loc[found.index]
+    assert len(found) > 500 and wrong.mean() < 0.12
+
+
+def test_nothing_is_found_without_differences():
+    w, _ = brains(0)
+    d = cc.differences(w, X, Y, baseline=SIDES)
+    assert 0.03 < (d.p < 0.05).mean() < 0.06 and (d.q < 0.1).sum() < 25  # of 45,000
+    # One brain judged by the other
+    d = cc.differences(w, *Y, baseline=[X])
+    assert 0.03 < (d.p < 0.05).mean() < 0.07 and (d.q < 0.1).sum() < 5
+
+
+def test_a_connection_that_does_not_change_with_its_types():
+    """`fold` says how it differs from the others, and `ratio` that its strength is the same."""
+    w, _ = brains(0)
+    w.loc["T7", Y] = w.loc["T7", Y].to_numpy() * 4
+    w.loc[("T7", "T9"), X + Y] = 300
+    same = cc.differences(w, X, Y, baseline=SIDES).loc[("T7", "T9")]
+    assert same.fold < 0.6 and same.ratio == pytest.approx(1, abs=0.15)
+
+
+def test_the_order_of_groups_does_not_depend_on_that_of_neurons():
+    x = small("x", [(1, 2, 5), (3, 4, 6)], ("right", "right", "left", "left"))
+    assert list(cc.type_connections(small("z", [(1, 2, 5), (3, 4, 6)]), x, split_by="side", verbose=False)) == [
+        "z_left", "z_right", "x_left", "x_right"
+    ]
 
 
 @pytest.mark.parametrize("change, error", [
@@ -158,7 +210,7 @@ def test_types_with_more_neurons_in_one_dataset():
     ({"min_synapses": 100_000}, "The baseline has only 0 connections"),
 ])
 def test_wrong_settings(weights, change, error):
-    settings = {"a": LEFT, "b": RIGHT, "baseline": SIDES} | change
+    settings = {"a": X, "b": Y, "baseline": SIDES} | change
     with pytest.raises(ValueError, match=error):
         cc.differences(weights, **settings)
 
@@ -173,6 +225,7 @@ def edges(weight=1000):
     return pd.DataFrame({"pre": 1, "post": [2, 2, 2, 3], "roi": ["AL_R", "MB_CA_R", "NotPrimary", "AL_R"], "weight": weight})
 
 
+@pytest.mark.filterwarnings("ignore:.*unknown completeness")
 def test_upscale():
     up = cc.noise.upscale(edges(), COMPLETE).set_index("post").weight
     average = (17 / 20) * (9 / 20)
@@ -193,6 +246,7 @@ def test_draws_are_right_on_average_and_as_uncertain_as_in_truth():
     assert drawn.to_numpy().std() == pytest.approx(want.std(), rel=0.04)
 
 
+@pytest.mark.filterwarnings("ignore:.*unknown completeness")
 def test_one_draw_can_replace_connections():
     e = edges([1, 0, 1, 500])
     drawn = cc.noise.sample(e, seen=COMPLETE, target={"AL(R)": 0.1, "CA(R)": 0.1, "NotPrimary": 0.1})
@@ -202,6 +256,27 @@ def test_one_draw_can_replace_connections():
     assert len(cc.read_edges(drawn)) == len(drawn)
     # Nothing is made of nothing, and complete data stays as it is
     assert cc.noise.sample(e, target=1.0).weight.tolist() == [2, 500]
+
+
+def test_thinner_data_is_like_data_that_was_less_complete():
+    """Without adding noise that is in the data already."""
+    rng = np.random.default_rng(0)
+    truth = rng.integers(1, 100, 50_000)
+    seen, less = rng.binomial(truth, 0.6), rng.binomial(truth, 0.2)
+    e = pd.DataFrame({"pre": range(50_000), "post": -1, "weight": seen})
+    thin, again = (f(e, seen=0.6, target=0.2, n=1)[0] for f in (cc.noise.thin, cc.noise.sample))
+    assert (thin > 0).mean() == pytest.approx((less > 0).mean(), abs=0.01)
+    assert (thin - truth * 0.2).std() == pytest.approx((less - truth * 0.2).std(), rel=0.02)
+    assert (again - truth * 0.2).std() > (less - truth * 0.2).std() * 1.05
+    assert (thin <= seen).all()
+
+
+def test_neuropils_that_are_less_complete_already():
+    with pytest.warns(UserWarning, match="25% of the synapses are in neuropils that are less complete"):
+        thin = cc.noise.thin(edges(), seen={"AL_R": 1, "CA(R)": 0.2, "NotPrimary": 1}, target=0.5)
+    assert 1900 < thin.set_index("post").weight[2] < 2100
+    with pytest.warns(UserWarning, match="25% of the synapses are in neuropils of unknown .* such as MB_CA_R. .* average, 60%"):
+        cc.noise.upscale(edges(), {"AL_R": 0.4, "NotPrimary": 0.8})
 
 
 def test_false_synapses():
