@@ -127,6 +127,7 @@ A, B = ["a_left", "a_right"], ["b_left", "b_right"]
 d = cc.differences(w, A, B, baseline=[A, B])
 d[d.q < 0.1]                                    # differences larger than expected from left/right variability
 
+w = cc.type_connections(a, b, split_by="side", group_of="pre")
 t = cc.t_test(w, A, B, min_synapses=(8, 11))    # the method of Berg et al. (2026)
 t[t.different]
 

@@ -1,4 +1,4 @@
-"""What neurons are compared by."""
+"""Features that are used to compare neurons."""
 
 from dataclasses import dataclass
 
@@ -12,7 +12,7 @@ __all__ = ["Features"]
 
 @dataclass(frozen=True)
 class Features:
-    """What neurons are compared by: one row per neuron.
+    """Features that are used to compare neurons, with one row per neuron.
 
     Args:
         X: A sparse matrix. For connectivity, the numbers of synapses.

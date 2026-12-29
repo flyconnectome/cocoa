@@ -104,7 +104,7 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
     const useFile = d.file && file
     // IDs are taken as they are
     const oneSide = side && d.by !== "ids"
-    const chosen = !oneSide ? which : `co.${make}().ids(${which ? `${which}, ` : ""}side="${side}")`
+    const chosen = !oneSide ? which : `co.${make}().ids(${which ?? '"/.*"'}, side="${side}")`
     if (oneSide) notes.push(`Only neurons on the ${side} side of ${label} are used. The other side is mostly missing from this dataset.`)
     const settings = [`co.${make}()`, ...(chosen ? [chosen] : []), ...(useFile ? ['edges="file"'] : [])]
     lines.push(`${d.key} = cc.Neurons(${settings.join(", ")})${useFile ? `  # downloads ${file} once` : ""}`)

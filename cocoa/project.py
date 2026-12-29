@@ -120,7 +120,7 @@ class Project:
         Args:
             name: Which neighbours to use.
             init: Name of an embedding to use as the starting point. This makes the two embeddings easier
-            to compare.
+                to compare.
             **settings: See `knnect.umap`: `min_dist`, `spread`, `epochs`, `seed` and more.
         """
         indices, distances, _ = self._neighbors(name)
@@ -252,14 +252,14 @@ class Project:
     def combine(self, names: list[str], *, name: str = "combined", weights: list[float] | None = None) -> "Project":
         """Combine several kinds of features, such as connectivity and morphology.
 
-        If all of them have features, similarities are averaged, and the next steps work as for
-        any other features. Otherwise, distances to all known neighbours are averaged. Neurons
-        that are not listed as neighbours count as unrelated, unless there are features. Neurons
-        without any features of one kind count as less similar to those that have some.
+        If all of them have features, their similarities are averaged. The next steps work as for
+        any other features. If one of them only has neighbours, the distances to all known
+        neighbours are averaged, and pairs that are not neighbours are treated as unrelated (distance
+        1). If a neuron has no features of one kind, its similarity to others is underestimated.
 
         Args:
-            names: What to combine.
-            name: What to call the result.
+            names: Names of the features or neighbours to combine.
+            name: Name of the result.
             weights: The weight of each kind. Equal by default.
         """
         names = [names] if isinstance(names, str) else list(names)
@@ -272,7 +272,7 @@ class Project:
         for n in names:
             if n in self.features and (none := (self.features[n].X.getnnz(axis=1) == 0).sum()):
                 warnings.warn(
-                    f"{none:,} neurons have no {n!r} features, which makes them less similar to all that do.",
+                    f"{none:,} neurons have no {n!r} features, so their similarity to other neurons is underestimated.",
                     stacklevel=2,
                 )
         of = "features" if all(n in self.features for n in names) else "neighbors"

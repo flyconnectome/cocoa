@@ -21,7 +21,7 @@ ROOT = Path(__file__).parent.parent
 PAGES = {
     "index.md": "Installation, a first example, large datasets, and your own data.",
     "concepts.md": "How labels are matched between datasets, and how clusters are chosen.",
-    "comparing.md": "Which connections between types differ between two brains, and what completeness explains.",
+    "comparing.md": "How to find connections that differ between two brains, and how to simulate completeness.",
     "datasets.md": "What cocoa knows about each dataset, how to change it, and which have a file with all connections.",
     "recipes.md": "The whole interface in short examples. Read this one first.",
     "reference.md": "All functions and classes with their arguments.",
@@ -55,10 +55,10 @@ What to know before writing code:
 - Results are in `Project`. Its steps change the project and return it, so they can be chained. Missing ones are made
   with default settings. `subset` returns a new project without results.
 - `cluster()` needs at least two groups (datasets, or sides). With one, use `cluster(n=...)` or `cluster(height=...)`.
-- With `split_by="side"`, neurons on the midline are a group of their own, which can keep `cluster()` from splitting
-  anything. Leave them out first: `p = p.subset("side != 'center'")`.
+- With `split_by="side"`, midline neurons form a separate group, which can prevent `cluster()` from
+  splitting. Remove them first: `p = p.subset("side != 'center'")`.
 - For hemibrain, use only the right side unless the user asks for both, because the left hemisphere is
-mostly missing: `cc.Neurons(ds, ds.ids("/FC1.*", side="right"))`.
+  mostly missing: `cc.Neurons(ds, ds.ids("/FC1.*", side="right"))`.
 - `save` refuses a folder that has a project already, unless you pass `overwrite=True`.
 - `Project.distances()` is for up to 10,000 neurons. Nothing else needs all distances.
 

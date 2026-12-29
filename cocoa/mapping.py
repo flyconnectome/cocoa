@@ -38,11 +38,11 @@ class GraphMapper:
         keep: Labels to use even if they do not occur in all datasets.
         names: How to name matched neurons: "first" uses the simplest of their labels, "all" combines all
             labels, separated by semicolons.
-        min_share: Threshold for ignoring likely annotation errors. A label from another dataset is ignored
-            if fewer than this fraction of the neurons with the label have the neuron's type, and the label
-            is also rare within that type: fewer than this fraction of its neurons have it, or fewer than
-            half if the label mostly belongs to a different type. A single error can otherwise connect two
-            large types. Use 0 to keep all labels.
+        min_share: Threshold for ignoring likely annotation errors. A label from another dataset is
+            ignored if fewer than this fraction of the neurons with the label have the neuron's type,
+            and the label is also rare within that type: fewer than this fraction of its neurons have it
+            or, if the label mostly belongs to a different type, only a single neuron or fewer than half
+            of them. A single error can otherwise connect two large types. Use 0 to keep all labels.
         prefer_groups: With a single dataset, treat groups like any other label. Groups approximate cell
             types within the dataset, and are usually finer. By default, they are only used for neurons
             without a type.

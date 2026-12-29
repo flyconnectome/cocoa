@@ -25,7 +25,7 @@ pip install git+https://github.com/flyconnectome/cocoa.git@v0.3.1
 | `cl.to_bigclust_project(path)` | `p.save(path)` |
 | `cc.Comparison(a, b).compile().adj_` | `cc.type_connections(a, b)`, see [Comparing connections](comparing.md) |
 | `comp.plot_edge_prob()`, `comp.plot_pairwise_edgeweights()` | `cc.agreement(w)` |
-| `GroundTruthModel(ds).compile().sample(...)` | `cc.noise.sample(...)` or `cc.noise.thin(...)` |
+| `GroundTruthModel(ds).compile().sample(...)` | `cc.noise.sample(...)` or `cc.noise.thin(...)`. Use `cc.differences` or `cc.t_test` to test for differences |
 | `cc.GraphMapper(a, b).compile().mappings_` | `cc.GraphMapper().map(pd.concat([a.labels, b.labels]))` |
 
 ## Changes in the results

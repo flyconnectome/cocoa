@@ -59,7 +59,7 @@ def test_synapses_between_types():
     assert w.index.names == ["pre", "post"]
 
 
-def test_sides_are_those_of_the_postsynaptic_neuron():
+def test_sides_are_those_of_the_postsynaptic_neuron(capsys):
     x = small("x", [(1, 2, 5), (3, 4, 6), (1, 4, 1), (2, 1, 2)])
     w = cc.type_connections(x, split_by="side", verbose=False)
     assert w.to_dict("index") == {
@@ -67,13 +67,19 @@ def test_sides_are_those_of_the_postsynaptic_neuron():
     }
     w = cc.type_connections(x, split_by="side", across=True, verbose=False)
     assert w.loc[("A", "B", True)].tolist() == [0, 1] and w.loc[("A", "B", False)].tolist() == [5, 6]
+    # Or of the presynaptic one
+    w = cc.type_connections(x, split_by="side", group_of="pre", across=True)
+    assert w.loc[("A", "B", True)].tolist() == [1, 0] and w.loc[("A", "B", False)].tolist() == [5, 6]
+    assert "x_left: 2 neurons, 100% of their output synapses" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="must be pre or post"):
+        cc.type_connections(x, group_of="left")
     # Also if the sides were chosen one by one
     ann, edges = x.annotations, x.edges
     left, right = (
         cc.Neurons("x", ann.id[ann.side == s], edges=edges, annotations=ann, labels="type", name=s) for s in ("left", "right")
     )
     apart = cc.type_connections(left, right, across=True, verbose=False)
-    np.testing.assert_array_equal(apart, w)
+    np.testing.assert_array_equal(apart, cc.type_connections(x, split_by="side", across=True, verbose=False))
 
 
 def test_only_types_that_all_groups_have(capsys):
@@ -82,11 +88,21 @@ def test_only_types_that_all_groups_have(capsys):
               ("A", "B", "A", "B", "C", "A"))
     w = cc.type_connections(x, split_by="side")
     assert list(w.index) == [("A", "B")] and w.iloc[0].tolist() == [5, 6]
-    assert "x_right: 2 neurons, with 25% of their input synapses" in capsys.readouterr().out
+    assert "x_right: 2 neurons, 25% of their input synapses are covered" in capsys.readouterr().out
     # y has a neuron, but none with a type that x has
     y = cc.Neurons("y", [2], edges=pd.DataFrame({"pre": [1], "post": [2], "weight": [1]}), labels={1: "A", 2: "Z"})
     with pytest.raises(ValueError, match="None of the types have neurons in all of x, y"):
         cc.type_connections(x, y, verbose=False)
+
+
+def test_a_dataset_with_one_side():
+    """As in docs/comparing.md. Connections from the missing side must not count for the others, either."""
+    x = small("x", [(1, 2, 5), (3, 4, 6), (1, 4, 4)])
+    right = cc.Neurons("h", [3, 4], edges=x.edges, annotations=x.annotations, labels="type")
+    w = cc.type_connections(right, x, split_by="side", verbose=False)
+    assert w.loc[("A", "B")].to_dict() == {"h_right": 6, "x_left": 5, "x_right": 10}
+    w = cc.type_connections(right, x, split_by="side", across=True, verbose=False).xs(False, level="across")
+    assert w.loc[("A", "B")].to_dict() == {"h_right": 6, "x_left": 5, "x_right": 6} and w.index.names == ["pre", "post"]
 
 
 def test_neurons_that_cannot_be_compared():
@@ -283,8 +299,19 @@ def test_rules_of_berg_et_al():
     assert d.noise.tolist() == [False, False, False, True, False, False, False]
     assert d.different.tolist() == [False, True, False, False, False, True, True]
     assert (d.ratio[1], d.ratio[6]) == (pytest.approx(79.5 / 50.5), pytest.approx(0.5 / 4.5))
+    # Connections of other datasets do not count, nor does the number of groups
+    more = pd.concat([w.assign(z=0), pd.DataFrame(0, w.index.set_levels(["Z"], level=0), w.columns).assign(z=9)])
+    assert cc.t_test(more, X, Y, scale=0.79).q[:7].tolist() == d.q.tolist()
+    assert (cc.t_test(more, X, Y).q[7:] == 1).all()
+    w, _ = brains(0)
+    assert cc.t_test(w.join(w[Y].add_suffix("_2")), X, [*Y, "y_left_2", "y_right_2"]).ratio.median() == pytest.approx(1, abs=0.1)
     with pytest.raises(ValueError, match="at least two groups"):
         cc.t_test(w, "x_left", Y)
+    for a, b in ((["x_left"] * 2, Y), (X, ["x_left", "y_left"])):
+        with pytest.raises(ValueError, match="only be used once"):
+            cc.t_test(w, a, b)
+    with pytest.raises(ValueError, match="no synapses in y_left, y_right"):
+        cc.t_test(w.assign(y_left=0, y_right=0), X, Y)
     with pytest.raises(ValueError, match="no group 'z'"):
         cc.t_test(w, X, ["y_left", "z"])
 
@@ -346,7 +373,7 @@ def test_thinner_data_is_like_data_that_was_less_complete():
 
 
 def test_neuropils_that_are_less_complete_already():
-    with pytest.warns(UserWarning, match="25% of the synapses are in neuropils that are less complete"):
+    with pytest.warns(UserWarning, match="25% of the synapses are in neuropils that are already less complete"):
         thin = cc.noise.thin(edges(), seen={"AL_R": 1, "CA(R)": 0.2, "NotPrimary": 1}, target=0.5)
     assert 1900 < thin.set_index("post").weight[2] < 2100
     with pytest.warns(UserWarning, match="25% of the synapses are in neuropils of unknown .* such as MB_CA_R. .* average, 60%"):

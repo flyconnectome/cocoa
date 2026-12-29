@@ -173,7 +173,7 @@ def test_choices_of_neurons():
     assert re.fullmatch(ast.literal_eval(text)[1:], "(PS1.a,b)") and not re.match(ast.literal_eval(text)[1:], "(PS1xa")
     # Only the right side of the hemibrain, unless IDs are given
     assert call("hemibrain", by="prefix", value="FC1") == (["co.Hemibrain().ids('/FC1.*', side='right')"], {})
-    assert call("hemibrain", by="type", value="", file=True) == (["co.Hemibrain().ids(side='right')"], {"edges": "'file'"})
+    assert call("hemibrain", by="type", value="", file=True) == (["co.Hemibrain().ids('/.*', side='right')"], {"edges": "'file'"})
     assert call("hemibrain", by="ids", value="1") == (["[1]"], {})
     # connecto would read these as a pattern, a column and an ID
     for by, value, want in (

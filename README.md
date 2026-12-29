@@ -45,8 +45,7 @@ dataset.
 - [Code builder](https://flyconnectome.github.io/cocoa/builder/): choose datasets, neurons and results, and get the code
 - [Concepts](https://flyconnectome.github.io/cocoa/concepts/): how neurons are matched and clusters found
 - [How labels are aligned](https://flyconnectome.github.io/cocoa/aligning/): an interactive illustration
-- [Comparing connections](https://flyconnectome.github.io/cocoa/comparing/): find connections that differ
-between two brains
+- [Comparing connections](https://flyconnectome.github.io/cocoa/comparing/): find connections that differ between two brains
 - [Datasets](https://flyconnectome.github.io/cocoa/datasets/)
 - [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)

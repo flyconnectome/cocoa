@@ -45,8 +45,9 @@ class Recipe:
             Also patterns, which start with a slash as in connecto: "/auto:" for all labels that
             start with "auto:".
         groups: Prefix for the labels of groups, such as "mcns_group_10063". Groups approximate cell types
-            within the dataset, and are usually finer. By default, groups are not used. A group has the ID of one of its neurons, in the column `group` or as
-            an instance such as "10063_L".
+            within the dataset, and are usually finer. By default, groups are not used.
+            The ID of a group is the ID of one of its neurons. It is stored in the column `group`, or as
+            part of an instance name such as "10063_L".
         group_ids: The column with the IDs that groups use, if they have their own.
         fine_suffix: A pattern for the suffix of subtypes. Labels of the first field are also used without
             this suffix: "FB4P_a" is also labelled "FB4P".
@@ -156,7 +157,7 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
     if not found:
         raise ValueError(
             f"The annotations of {dataset} have none of the columns {', '.join(recipe._vocabularies)}. "
-            f"Say where the labels are, for example with `labels=\"type\"`. There are: "
+            f"Specify the fields that contain labels, for example with `labels=\"type\"`. There are: "
             f"{', '.join(map(str, annotations.columns))}."
         )
     parts = [(name, recipe._vocabularies[name], annotations[column]) for name, column in found.items()]

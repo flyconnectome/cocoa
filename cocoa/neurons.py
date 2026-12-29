@@ -133,8 +133,8 @@ class Neurons:
         """Labels of all neurons in the dataset. See `cocoa.labels` for the columns."""
         if self._recipe is None and self._labels is None:
             raise ValueError(
-                f"cocoa does not know which annotations of {self.dataset} are labels. Say so, for "
-                f'example with `labels="type"`. It knows: {", ".join(RECIPES)}.'
+                f"cocoa does not know which annotations of {self.dataset} are labels. Specify them, "
+                f'for example with `labels="type"`. Datasets with default labels: {", ".join(RECIPES)}.'
             )
         if self._recipe is None:
             return as_labels(self._labels, self.dataset)

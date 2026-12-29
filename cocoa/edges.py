@@ -1,4 +1,4 @@
-"""Reading connections from files and tables, whatever their columns are called."""
+"""Read connections from files and tables with different column names."""
 
 from collections.abc import Iterable
 from pathlib import Path
@@ -34,8 +34,8 @@ def read_edges(
 ) -> pd.DataFrame:
     """Connections as a table with the columns `pre`, `post` and `weight`.
 
-    Connections of a neuron with itself are left out, as they are nearly always mistakes in the
-    reconstruction.
+    Connections of a neuron with itself are removed, because they are almost always reconstruction
+    errors.
 
     Args:
         source: A table, or a file in Feather, Parquet or CSV format, which can be larger than

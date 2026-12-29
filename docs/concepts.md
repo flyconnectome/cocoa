@@ -52,7 +52,8 @@ component, which is slow to split.
 Annotation errors can have the same effect. If a single one of 1,400 KCg-m neurons is labelled KCab in another dataset,
 all KCg-m and KCab neurons are connected. cocoa therefore ignores a label from another dataset if fewer than 5%
 (`min_share`) of the neurons with this label have the neuron's type, and the label is also rare within that type: fewer
-than 5% of its neurons have it, or fewer than half if the label mostly belongs to a different type.
+than 5% of its neurons have it or, if the label mostly belongs to a different type, only a single neuron or
+fewer than half of them.
 
 This is most important for datasets that are still being annotated, such as BANC. You get a warning if a shared label
 combines more than 20 types of one dataset.

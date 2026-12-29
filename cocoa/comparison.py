@@ -30,6 +30,7 @@ STRONG = 30
 def type_connections(
     *neurons: Neurons,
     split_by: str | None = None,
+    group_of: str = "post",
     across: bool = False,
     mapper: GraphMapper | pd.DataFrame | None = None,
     verbose: bool = True,
@@ -47,8 +48,9 @@ def type_connections(
     Args:
         *neurons: Neurons of one or more datasets.
         split_by: An annotation field, such as "side". There is one column for each of its values.
-            Connections are assigned to the group of the postsynaptic neuron. Midline neurons are excluded
-            if this is "side".
+            Midline neurons are excluded if this is "side".
+        group_of: Assign connections to the group of the postsynaptic ("post") or the presynaptic neuron
+            ("pre"). Berg et al. (2026) used the presynaptic neuron, see `t_test`.
         across: Count connections within and between groups separately, for example those from the other
             side of the brain. Datasets can define the side of a neuron in different ways, which can cause
             apparent differences.
@@ -60,6 +62,8 @@ def type_connections(
         least one group, and a column with its synapses in each group. With `across`, the index has
         a third level of that name, which is True for connections from other groups.
     """
+    if group_of not in ("pre", "post"):
+        raise ValueError(f"`group_of` must be pre or post, not {group_of!r}.")
     table, _, mapping, _ = match(neurons, split_by, mapper)
     if split_by == "side":
         table = table[table.side != "center"]
@@ -85,11 +89,13 @@ def type_connections(
             i = pd.Index(pre.id).get_indexer(edges.pre)
             j = pd.Index(post.id).get_indexer(edges.post)
             weight = edges.weight.to_numpy()
-            group = post.group_code.to_numpy()[j]
-            total += np.bincount(group[j >= 0], weight[j >= 0], len(groups))
+            # All synapses of the neurons that decide the group, also those with unknown partners
+            own = j if group_of == "post" else pd.Index(post.id).get_indexer(edges.pre)
+            total += np.bincount(post.group_code.to_numpy()[own[own >= 0]], weight[own >= 0], len(groups))
             both = (i >= 0) & (j >= 0)
-            i, j, group, weight = i[both], j[both], group[both], weight[both]
-            other = across & (pre.group_code.to_numpy()[i] != group)
+            i, j, weight = i[both], j[both], weight[both]
+            groups_of = {"pre": pre.group_code.to_numpy()[i], "post": post.group_code.to_numpy()[j]}
+            group, other = groups_of[group_of], across & (groups_of["pre"] != groups_of["post"])
             a, b = pre.type_code.to_numpy()[i], post.type_code.to_numpy()[j]
             key = (a * len(types) + b) * 2 + other
             part = pd.DataFrame({"key": key, "group": group, "weight": weight})
@@ -105,10 +111,11 @@ def type_connections(
     index = pd.MultiIndex.from_arrays(list(levels.values()), names=list(levels))
     result = pd.DataFrame(X, index, groups)
     if verbose:
-        print(f"{len(result):,} connections between {len(types):,} types that all groups have")
+        print(f"{len(result):,} connections between {len(types):,} types that occur in all groups")
         n = table.group.value_counts()
+        direction = "input" if group_of == "post" else "output"
         for group, covered, every in zip(groups, X.sum(axis=0), total):
-            print(f"  {group}: {n[group]:,} neurons, with {covered / max(every, 1):.0%} of their input synapses")
+            print(f"  {group}: {n[group]:,} neurons, {covered / max(every, 1):.0%} of their {direction} synapses are covered")
     return result
 
 
@@ -147,13 +154,12 @@ def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame)
 
 
 def agreement(weights: pd.DataFrame, *, bins: list[float] | None = None) -> pd.DataFrame:
-    """Calculate how often a connection of a given strength exists in another group, and its strength
-    there.
+    """Calculate how often a connection of a given strength exists in another group, and how strong it is.
 
     Args:
         weights: From `type_connections`.
         bins: Upper limits of the bins for connection strength. By default 1, 2, 3, 4, 5, 10, 20, 50 and
-        100.
+            100.
 
     Returns:
         One row per pair of groups (`reference` and `other`) and bin. `up_to` is the upper limit of the bin
@@ -284,12 +290,15 @@ def t_test(
     """Find connections that differ, with the t-test of Berg et al. (2026).
 
     Berg et al. used this method to find dimorphic connections between FlyWire and the male CNS
-    (https://doi.org/10.1016/j.cell.2026.08.015). Use it to repeat or extend that analysis. `differences`
-    has more statistical power. The page "Comparing connections" in the documentation compares both methods.
+    (https://doi.org/10.1016/j.cell.2026.08.015). Use it to repeat or extend that analysis. The paper then
+    corrected the result based on the classification of the cell types. This step is not included. In our
+    simulations, `differences` found more of the real differences, with fewer false positives. See the page
+    "Comparing connections" in the documentation.
 
     ```python
-    fw, mcns = ["flywire_left", "flywire_right"], ["malecns_left", "malecns_right"]
-    d = cc.t_test(w, fw, mcns, min_synapses=(8, 11), scale=0.79)
+    w = cc.type_connections(fw, mcns, split_by="side", group_of="pre")
+    FW, MCNS = ["flywire_left", "flywire_right"], ["malecns_left", "malecns_right"]
+    d = cc.t_test(w, FW, MCNS, min_synapses=(8, 11), scale=0.79)
     d[d.different]
     ```
 
@@ -301,12 +310,14 @@ def t_test(
         a: The groups of the first dataset, usually its two sides.
         b: The groups of the second dataset.
         scale: Factor for the counts in `b`, as datasets differ in the number of synapses. By default,
-            the ratio of the totals. The paper scaled the male CNS by 0.79.
-        min_synapses: A connection is considered noise if it has fewer synapses than this in both `a` and
-            `b`. Either one number, or one for `a` and one for `b`. The paper used 8 for FlyWire and 11 for
-            the male CNS. Above these thresholds, 90% of the connections were also present in the other
-            dataset. Use `agreement` to calculate this fraction for other data.
-        min_change: The minimum relative difference after scaling.
+            the ratio of the mean counts. This requires the full table, not only some of its rows. The
+            paper scaled the male CNS by 0.79.
+        min_synapses: A connection is considered noise if the groups in `a` have fewer synapses than this
+            combined, and so do those in `b`. Either one number, or one for `a` and one for `b`. The paper
+            used 8 for FlyWire and 11 for the male CNS. Above these thresholds, a connection that does not
+            differ between the sexes has a 90% chance of being present in the other dataset. To calculate
+            this for other data, sum up both sides of each brain and use `agreement`.
+        min_change: The minimum difference after scaling, as a fraction of the larger value.
 
     Returns:
         One row per connection, in the order of `weights`:
@@ -324,9 +335,13 @@ def t_test(
     _check_groups(weights, *a, *b)
     if min(len(a), len(b)) < 2:
         raise ValueError("Both `a` and `b` need at least two groups, such as the two sides, to estimate the variance.")
+    if len({*a, *b}) < len(a) + len(b):
+        raise ValueError("Each group can only be used once, because the samples must be independent.")
     x, y = (weights[some].to_numpy(float) for some in (a, b))
+    if not x.any() or not y.any():
+        raise ValueError(f"There are no synapses in {', '.join(b if x.any() else a)}.")
     if scale is None:
-        scale = x.sum() / y.sum()
+        scale = x.mean() / y.mean()  # per group, as there can be more in one than in the other
     limits = (min_synapses, min_synapses) if np.isscalar(min_synapses) else min_synapses
     noise = (x.sum(axis=1) < limits[0]) & (y.sum(axis=1) < limits[1])
     y = y * scale
@@ -339,7 +354,11 @@ def t_test(
     with np.errstate(divide="ignore", invalid="ignore"):
         t = np.where(difference == 0, 0, difference / error)
     p = 2 * t_distribution.sf(np.abs(t), freedom)
-    q = false_discovery_control(p) if len(p) else p
+    # Connections that only exist in other groups are not tested
+    exists = (x.any(axis=1) | y.any(axis=1))
+    q = np.ones(len(p))
+    if exists.any():
+        q[exists] = false_discovery_control(p[exists])
 
     x, y = x.mean(axis=1), y.mean(axis=1)
     change = np.abs(y - x) / np.maximum(np.maximum(x, y), 1e-9)
@@ -416,8 +435,8 @@ def _usual_spread(usual, min_synapses, per_class=500):
     z = np.concatenate([np.abs(d.z[some]) for d, some in zip(usual, strong)])
     if len(size) < per_class:
         raise ValueError(
-            f"The baseline has only {len(size):,} connections that are strong enough to judge others by, "
-            f"and needs {per_class:,}. Compare more neurons."
+            f"The baseline has only {len(size):,} connections with enough synapses, but at least "
+            f"{per_class:,} are required. Select more neurons."
         )
     # In classes of strength with equally many connections, and smoothly in between
     limits = np.unique(np.quantile(size, np.linspace(0, 1, min(len(size) // per_class, 50) + 1)))[1:-1]

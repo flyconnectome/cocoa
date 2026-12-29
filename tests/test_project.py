@@ -227,7 +227,7 @@ def test_one_cluster_with_most_neurons_is_reported():
 @pytest.mark.parametrize("settings, error", [
     ({"balance": "fair"}, "must be one of equal, proportional"),
     ({"by": "side"}, "no column 'side'"),
-    ({"n": 3, "height": 1}, "either how many clusters"),
+    ({"n": 3, "height": 1}, "Set either `n` or `height`"),
     ({"n": 3, "max_height": 1}, "balanced clusters only"),
     ({"column": "label"}, "has a column 'label' already"),
     ({"name": "shape"}, "no dendrogram called 'shape'"),

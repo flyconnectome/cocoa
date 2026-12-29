@@ -37,8 +37,8 @@ class EqualBalance:
 class ProportionalBalance:
     """Accept clusters in which groups have about the same share as among all neurons.
 
-    If one dataset covers both sides of the brain and another only one, a good cluster has twice
-    as many neurons of the first.
+    For example, if one dataset covers both sides of the brain and another only one side, each cluster
+    should contain about twice as many neurons from the first.
 
     Args:
         max_fold: The maximum ratio between two groups, relative to the ratio expected from their shares.
@@ -103,7 +103,7 @@ def cut(Z: np.ndarray, *, n: int | None = None, height: float | None = None) -> 
         A number for each neuron, as in `cut_balanced`.
     """
     if (n is None) == (height is None):
-        raise ValueError("Say either how many clusters to make or at which height to cut.")
+        raise ValueError("Set either `n` or `height`.")
     if n is None:
         return _numbered(fcluster(Z, min(height, np.finfo(float).max), "distance"), Z)
     parts = 1 + np.isinf(Z[:, 2]).sum()

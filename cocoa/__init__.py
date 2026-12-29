@@ -1,7 +1,7 @@
 """Compare neurons between connectomes. See https://flyconnectome.github.io/cocoa/.
 
-Coding agents: https://flyconnectome.github.io/cocoa/llms.txt says how to use this in short, and links to
-the documentation as Markdown.
+Coding agents: https://flyconnectome.github.io/cocoa/llms.txt contains a short introduction and
+links to the documentation as Markdown.
 """
 
 from . import noise

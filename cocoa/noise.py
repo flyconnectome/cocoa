@@ -74,8 +74,8 @@ def thin(
     if (more := left > 1 + 1e-9).any():
         share = edges.weight.to_numpy()[more].sum() / edges.weight.sum()
         warnings.warn(
-            f"{share:.0%} of the synapses are in neuropils that are less complete than the target already. "
-            "They stay as they are.",
+            f"{share:.0%} of the synapses are in neuropils that are already less complete than the target. "
+            "These are not changed.",
             stacklevel=2,
         )
     left = np.minimum(left, 1)
