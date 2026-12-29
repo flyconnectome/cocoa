@@ -100,7 +100,7 @@ neuPrint is quick for up to a few thousand neurons. Beyond that, use the file wi
 that comes with the dataset. It is downloaded once:
 
 ```python
-mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")   # 1.1 GB
+mcns = cc.Neurons(co.MaleCNS(), "superclass:cb_intrinsic", edges="file")   # 1.2 GB
 ```
 
 The optic lobes of FlyWire and the male CNS, 167,000 neurons, take 3 minutes and 5 GB of memory

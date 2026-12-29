@@ -52,17 +52,20 @@ const STEPS = [
   ["Connect", () =>
     "Every circle stands for neurons with the same labels, and the number says how many. They are connected with their " +
     "type and with their name in the other dataset, and combined names such as “PS008,PS009” with their parts."],
-  ["Ignore mistakes", r => r.ignored.length
+  ["Ignore mistakes", (r, minShare) => !minShare
+    ? "At 0%, all names are used, including mistakes. A single wrong name can then connect two types that have nothing in common."
+    : r.ignored.length
     ? "The red name is ignored: hardly any neurons of this type have it, and most neurons with this name are of another " +
       "type. Move the slider to 0% to see what happens otherwise."
     : "Names that hardly any neurons of a type have are ignored if they belong to another type. There are none here."],
   ["Find pieces", r =>
-    `Whatever is connected belongs together. Of ${count(r.connected.length, "piece")} here, ` +
-    `${count(r.connected.filter(p => r.isShared(p)).length, "piece")} with neurons of both datasets can be used.`],
+    `Whatever is connected belongs together. Such pieces are the connected components of the graph. Of ${count(r.connected.length, "piece")} here, ` +
+    `${count(r.usable.length, "piece")} with neurons of both datasets can be used.`],
   ["Remove dead ends", () =>
-    "Only labels on a shortest way between neurons of both datasets are needed. The others are removed."],
+    "Only labels on a shortest path between neurons of both datasets are needed. The others are removed."],
   ["Split", r =>
-    "Pieces are split in two, again and again, where they are connected least. A split only counts if both halves have " +
+    "Pieces are split in two, again and again, with many connections within the halves and few between them (greedy " +
+    "modularity). A split only counts if both halves have " +
     "neurons of both datasets, in similar proportions. " + (r.groups.length
       ? `This leaves ${count(r.groups.length, "shared label")}, named after the simplest label in ${r.groups.length > 1 ? "each" : "it"}.`
       : "Nothing is shared here.")],
@@ -137,9 +140,8 @@ class Align extends HTMLElement {
 
   update() {
     const r = globalThis.cocoaAlign(this.rows, this.minShare)
-    r.isShared = piece => new Set([...piece.nodes.values()].map(n => n.dataset).filter(Boolean)).size === 2
     this.steps.forEach((b, i) => b.setAttribute("aria-pressed", i === this.step))
-    this.text.textContent = STEPS[this.step][1](r)
+    this.text.textContent = STEPS[this.step][1](r, this.minShare)
     this.picture.replaceChildren(this.draw(r))
     const neurons = (group, dataset) => {
       const rows = group.nodes.flatMap(n => r.graph.rowsOf.get(n) ?? []).filter(x => x.dataset === dataset)
@@ -157,7 +159,7 @@ class Align extends HTMLElement {
   draw(r) {
     const shared = new Set(r.shared.flatMap(p => [...p.nodes.keys()]))
     const blocks = []
-    for (const piece of [...r.connected].sort((a, b) => r.isShared(b) - r.isShared(a))) {
+    for (const piece of [...r.connected].sort((a, b) => r.usable.includes(b) - r.usable.includes(a))) {
       const groups = r.groups.filter(g => piece.nodes.has(g.nodes[0]))
       const rest = [...piece.nodes.keys()].filter(n => !groups.some(g => g.nodes.includes(n)))
       groups.forEach(g => blocks.push({ piece, group: g, nodes: g.nodes }))
@@ -190,15 +192,15 @@ class Align extends HTMLElement {
       svg("rect", { x: 4, y: top - 3, width: 472, height: bottom - top + 6, rx: 8 }), title && svg("title", {}, title))
     const boxes = []
     if (this.step === 2 || this.step === 3) {
-      r.connected.filter(r.isShared).forEach((piece, i) => {
+      r.usable.forEach((piece, i) => {
         const own = blocks.filter(b => b.piece === piece)
         boxes.push(box(own[0].top, own.at(-1).bottom, i))
       })
     } else if (this.step === 4) blocks.filter(b => b.group).forEach((b, i) => boxes.push(box(b.top, b.bottom, i, b.group.name)))
 
-    const usable = new Set(r.connected.filter(r.isShared).flatMap(p => [...p.nodes.keys()]))
+    const inUsable = new Set(r.usable.flatMap(p => [...p.nodes.keys()]))
     const nodeOf = new Map([...r.graph.rowsOf].flatMap(([n, rows]) => rows.map(row => [row, n])))
-    const faded = n => (this.step === 2 && !usable.has(n)) || (this.step >= 3 && !shared.has(n))
+    const faded = n => (this.step === 2 && !inUsable.has(n)) || (this.step >= 3 && !shared.has(n))
     const groupOf = n => r.groups.findIndex(g => g.nodes.includes(n))
     const line = (from, to, a, b, ignored) => {
       if (!at.has(from) || !at.has(to) || (ignored && this.step > 1)) return null
@@ -261,7 +263,7 @@ class Builder extends HTMLElement {
     const tick = (text, on, change, type = "checkbox", name = null) => h("label", { class: "cocoa-tick" },
       h("input", { type, name, checked: on, onchange: e => { change(e.target.checked); this.update() } }), " ", text)
     this.code = h("code")
-    this.notes = h("ul", { class: "cocoa-notes" })
+    this.notes = h("ul", { class: "cocoa-notes", "aria-live": "polite" })
     const copy = h("button", { type: "button", onclick: async () => {
       try {
         await navigator.clipboard.writeText(this.code.textContent)
@@ -285,7 +287,8 @@ class Builder extends HTMLElement {
         }, "Add a dataset"))),
       h("fieldset", {}, h("legend", {}, "2. Groups"),
         tick("Tell the left from the right side", this.sides, on => { this.sides = on }),
-        h("p", { class: "cocoa-hint" }, "Each neuron is compared with those of every group. Clusters should have neurons of all of them.")),
+        h("p", { class: "cocoa-hint" }, "Each dataset is a group, or each side of each dataset if you tick this. cocoa looks for the most similar neurons in every " +
+          "group, and clusters should have neurons of all groups.")),
       h("fieldset", {}, h("legend", {}, "3. Results"),
         Object.entries(OUTPUTS).map(([key, text]) => h("div", {},
           tick(text, this.outputs.has(key), on => { this.outputs[on ? "add" : "delete"](key); if (key === "clusters") this.build() }),
@@ -310,12 +313,12 @@ class Builder extends HTMLElement {
     return h("div", { class: "cocoa-dataset" }, h("strong", {}, info.label),
       choice(ways, d.by, way => {
         d.by = way
-        d.value = way === "superclass" ? classes[0][0] : way === "ids" ? "" : info.example
+        d.value = way === "superclass" ? classes[0][0] : way === "ids" ? "" : way === "type" ? info.type : info.example
         this.build()
       }, `How to choose neurons of ${info.label}`),
       d.by === "superclass"
         ? choice(classes.map(([name, n]) => [name, `${name} (${n.toLocaleString("en")})`]), d.value, x => change("value", x), "Superclass")
-        : h("input", { value: d.value, "aria-label": `Neurons of ${info.label}`, placeholder: d.by === "ids" ? "10001, 10002" : info.example,
+        : h("input", { value: d.value, "aria-label": `Neurons of ${info.label}`, placeholder: d.by === "ids" ? "10001, 10002" : d.by === "type" ? info.type : info.example,
           oninput: e => change("value", e.target.value) }),
       info.file && choice([["", "connections from the server"], ["file", `from a file (${info.file})`]], d.file ? "file" : "",
         x => change("file", x === "file"), `Connections of ${info.label}`),

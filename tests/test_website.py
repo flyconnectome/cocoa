@@ -16,6 +16,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scipy.cluster.hierarchy import is_monotonic
+
 import cocoa as cc
 
 ROOT = Path(__file__).parent.parent
@@ -98,6 +100,7 @@ def tables(dataset, sides=True):
     ann["type"] = ["A"] * 40 + ["B"] * 40 + [f"P{i}" for i in range(20)]
     if sides:
         ann["side"] = np.where(ann.id % 2, "left", "right")
+        ann.loc[ann.id == 1, "side"] = "center"
     pre, post = np.meshgrid(range(81, 101), range(1, 81))
     edges = pd.DataFrame({"pre": pre.ravel(), "post": post.ravel()})
     fits = (edges.pre > 90) == (edges.post > 40)
@@ -142,8 +145,12 @@ def test_written_code_runs(choices, files, tmp_path, monkeypatch):
     result = {}
     exec(write_code(**choices)["code"], result)
     p, outputs = result["p"], choices["outputs"]
-    assert len(p.neurons) == sum(100 if d["key"] == "mine" else 80 for d in choices["datasets"])
+    assert len(p.neurons) == sum(
+        (100 if d["key"] == "mine" else 80) - choices.get("sides", False) for d in choices["datasets"]
+    )
     assert ("cluster" in p.clusters) == ("clusters" in outputs)
+    if "dendrogram" in outputs:
+        assert np.isfinite(result["Z"]).all() and is_monotonic(result["Z"])
     assert len(shown) == ("show" in outputs) and (tmp_path / "my_project").exists() == ("save" in outputs)
     assert len(set(tmp_path.glob("*.*")) - {tmp_path / "my_neurons.csv", tmp_path / "my_edges.csv"}) == files
 
@@ -164,7 +171,8 @@ def test_choices_of_neurons():
     assert ast.literal_eval(text) == '"); import os #\\'
     (text,), _ = call(by="prefix", value="(PS1.a")
     assert re.fullmatch(ast.literal_eval(text)[1:], "(PS1.a,b)") and not re.match(ast.literal_eval(text)[1:], "(PS1xa")
-    assert call(by="type", value="") == ([], {}) and call(by="ids", value="none") == ([], {})
+    assert call(by="type", value="") == ([], {}) and call(by="ids", value="DNa01") == ([], {})
+    assert call(by="ids", value="[007, FC1, 8]") == (["[7, 8]"], {})
 
 
 @needs_node
@@ -177,6 +185,7 @@ def test_advice():
     assert "brain and others of the nerve cord" in notes({"key": "manc"}, {"key": "flywire"}, {"key": "malecns"})
     assert "nerve cord" not in notes({"key": "manc"}, {"key": "malecns"})
     assert "nothing to balance" in notes({"key": "manc"}, outputs=["clusters"])
+    assert "left out: DNa01." in notes({"key": "manc", "by": "ids", "value": "DNa01, 3"})
     assert "Say which neurons" in notes({"key": "manc", "value": ""})
     assert "Add a dataset" in notes()
 
@@ -200,8 +209,11 @@ def test_files_for_coding_agents(tmp_path):
     short, full = ((tmp_path / f"{name}.txt").read_text() for name in ("llms", "llms-full"))
     for file in re.findall(r"\(https://flyconnectome.github.io/cocoa/([^)]+)\)", short):
         assert (tmp_path / file).exists(), file
+    for page in tmp_path.glob("*.md"):
+        for file in re.findall(r"\]\(([\w.]+\.md)", page.read_text()):
+            assert (tmp_path / file).exists(), f"{page.name} links to {file}"
     # New pages have to be described
-    assert {file for _, file in make_llms.pages()} == {*make_llms.PAGES, *make_llms.OPTIONAL, *make_llms.INTERACTIVE}
+    assert {file for _, file in make_llms.pages()} == {*make_llms.PAGES, *make_llms.OPTIONAL}
     # The reference is written out, with everything that can be used
     assert ":::" not in full and "#### cocoa.Project.cluster" in full
     for name in set(cc.__all__) - {"__version__", "RECIPES", "noise"}:

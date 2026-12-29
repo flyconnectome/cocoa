@@ -27,10 +27,11 @@ PAGES = {
     "reference.md": "All functions and classes with their arguments.",
 }
 OPTIONAL = {
+    "builder.md": "For people: choose datasets and results in the browser, and get the code.",
+    "aligning.md": "For people: an interactive illustration of how labels are matched.",
     "migration.md": "What to use instead of the functions of version 0.3.",
     "PLAN.md": "How the library is developed, and what was learned. Not needed to use it.",
 }
-INTERACTIVE = {"builder.md", "aligning.md"}  # nothing to read there
 
 INTRO = """\
 # cocoa
@@ -60,7 +61,7 @@ mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
 p = cc.align(hb, mcns, split_by="side")    # finds labels that both share, and counts synapses with them
 p.embed().cluster()                        # a map, and clusters with neurons of all groups
 p.table()                                  # pandas, one row per neuron
-p.show()                                   # opens the browser. Use p.save("folder") without one
+p.save("folder")                           # or p.show() in a notebook: it opens the browser while Python runs
 ```
 """
 
@@ -102,7 +103,7 @@ def markdown(file: str) -> str:
 def main(site: Path):
     config = tomllib.loads((ROOT / "zensical.toml").read_text())["project"]
     url, intro = config["site_url"], INTRO.format(description=config["site_description"])
-    texts = {file: markdown(file) for _, file in pages() if file not in INTERACTIVE}
+    texts = {file: markdown(file) for _, file in pages()}
     for file, text in texts.items():
         (site / file).write_text(text)
 

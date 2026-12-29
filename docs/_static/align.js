@@ -99,7 +99,7 @@ function pieces(G) {
 
 const isShared = G => Object.keys(sizes(G, G.nodes.keys())).length === DATASETS.length
 
-/** Only what is on a shortest way from neurons of one dataset to those of the other. */
+/** Only what is on a shortest path from neurons of one dataset to those of the other. */
 function withoutDeadEnds(G) {
   const next = neighborsOf(G), keep = new Set()
   for (const [start, { dataset }] of G.nodes) {
@@ -186,9 +186,10 @@ function align(rows, minShare = 0.05) {
   const ignored = misfits(rows, minShare)
   const graph = makeGraph(rows, ignored)
   const connected = pieces(graph)
-  const shared = connected.filter(isShared).flatMap(G => pieces(withoutDeadEnds(G)).filter(isShared))
+  const usable = connected.filter(isShared)
+  const shared = usable.flatMap(G => pieces(withoutDeadEnds(G)).filter(isShared))
   const groups = shared.flatMap(splitUp).map(G => ({ name: nameOf(G), nodes: [...G.nodes.keys()] }))
-  return { all: makeGraph(rows, []), ignored, graph, connected, shared, groups }
+  return { all: makeGraph(rows, []), ignored, graph, connected, usable, shared, groups }
 }
 
 if (typeof module !== "undefined") module.exports = { align }

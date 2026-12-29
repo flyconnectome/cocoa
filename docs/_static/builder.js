@@ -4,18 +4,19 @@
 "use strict"
 
 /* What can be chosen. `classes` are the superclasses with their approximate numbers of neurons, `parts`
-   the parts of the nervous system, and `file` the size of the file with all connections. */
+   the parts of the nervous system, and `file` the size of the file with all connections. `example` is the start
+   of some types, and `type` one of them. */
 const DATASETS = {
-  hemibrain: { label: "hemibrain", make: "Hemibrain", parts: ["brain"], file: "81 MB", example: "FC1", classes: {} },
+  hemibrain: { label: "hemibrain", make: "Hemibrain", parts: ["brain"], file: "81 MB", example: "FC1", type: "FC1D", classes: {} },
   flywire: {
-    label: "FlyWire", make: "FlyWire", parts: ["brain"], file: "276 MB", example: "FC1",
+    label: "FlyWire", make: "FlyWire", parts: ["brain"], file: "276 MB", example: "FC1", type: "FC1D",
     classes: {
       central: 32400, optic: 77500, visual_projection: 8000, visual_centrifugal: 520, sensory: 16900,
       ascending: 1750, descending: 1300, motor: 110, endocrine: 80,
     },
   },
   malecns: {
-    label: "male CNS", make: "MaleCNS", parts: ["brain", "nerve cord"], file: "1.2 GB", example: "FC1",
+    label: "male CNS", make: "MaleCNS", parts: ["brain", "nerve cord"], file: "1.2 GB", example: "FC1", type: "FC1D",
     classes: {
       cb_intrinsic: 32200, ol_intrinsic: 89400, vnc_intrinsic: 13200, visual_projection: 9200,
       visual_centrifugal: 560, cb_sensory: 4900, vnc_sensory: 6400, ascending_neuron: 1850,
@@ -23,14 +24,14 @@ const DATASETS = {
     },
   },
   manc: {
-    label: "MANC", make: "MANC", parts: ["nerve cord"], example: "DNa",
+    label: "MANC", make: "MANC", parts: ["nerve cord"], example: "DNa", type: "DNa02",
     classes: {
       "intrinsic neuron": 13100, "sensory neuron": 5900, "ascending neuron": 1860, "descending neuron": 1320,
       "motor neuron": 730,
     },
   },
   banc: {
-    label: "BANC", make: "BANC", parts: ["brain", "nerve cord"], example: "DNa",
+    label: "BANC", make: "BANC", parts: ["brain", "nerve cord"], example: "DNa", type: "DNa02",
     classes: {
       central_brain_intrinsic: 31800, optic_lobe_intrinsic: 72600, ventral_nerve_cord_intrinsic: 12900,
       visual_projection: 7300, sensory: 16600, ascending: 1850, descending: 1300, motor: 800,
@@ -43,13 +44,22 @@ const MANY = 5000 // neurons, for which a server takes long
 
 const quote = text => JSON.stringify(text) // the same as in Python for all that can be typed
 const literal = text => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")
-const idsIn = text => text.match(/\d+/g) ?? []
+
+/** The IDs in a text, such as one that was copied from Python, and what is none. */
+function idsIn(text) {
+  const parts = text.split(/[\s,;[\]()"']+/).filter(Boolean)
+  const isId = x => /^\d+$/.test(x)
+  return { ids: parts.filter(isId).map(x => x.replace(/^0+(?=\d)/, "")), others: parts.filter(x => !isId(x)) }
+}
 
 /** What to write for the neurons of a dataset, or nothing if that was left empty. */
 function selection({ key, by, value }) {
   value = (value ?? "").trim()
   if (!value) return null
-  if (by === "ids") return idsIn(value).length ? `[${idsIn(value).join(", ")}]` : null
+  if (by === "ids") {
+    const { ids } = idsIn(value)
+    return ids.length ? `[${ids.join(", ")}]` : null
+  }
   if (by === "superclass") return value in DATASETS[key].classes ? quote(`superclass:${value}`) : null
   return by === "prefix" ? quote(`/${literal(value)}.*`) : quote(value)
 }
@@ -83,6 +93,8 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
     }
     const which = selection(d)
     if (!which) notes.push(`Say which neurons of ${label} you want. Until then, the code takes all of them.`)
+    const others = d.by === "ids" ? idsIn(d.value ?? "").others : []
+    if (others.length) notes.push(`These are not IDs of ${label}, and were left out: ${others.slice(0, 5).join(", ")}.`)
     const useFile = d.file && file
     const settings = [`co.${make}()`, ...(which ? [which] : []), ...(useFile ? ['edges="file"'] : [])]
     lines.push(`${d.key} = cc.Neurons(${settings.join(", ")})${useFile ? `  # downloads ${file} once` : ""}`)
@@ -100,6 +112,10 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
     ? "# Describe each neuron by the types it is connected with, under names that all datasets share"
     : "# Describe each neuron by the types it is connected with")
   lines.push(`p = cc.align(${names.join(", ")}${sides ? ', split_by="side"' : ""})`)
+  if (sides) {
+    lines.push("# Without neurons on the midline, which would be a group of their own",
+      `p = p.subset("side in ['left', 'right']")`)
+  }
   if (known.length > 1 && !common.length) {
     notes.push("Some of these datasets are of the brain and others of the nerve cord. Types only count if all datasets " +
       "have them, which leaves few besides neurons that are in both, such as descending ones.")
@@ -128,12 +144,15 @@ function writeCode({ datasets, sides = false, n = null, outputs = [] }) {
   }
   if (has("dendrogram")) {
     lines.push("", "# Draw the dendrogram", ...(has("clusters") ? [] : ["p.build_dendrogram()"]),
-      'Z = p.dendrograms["connectivity"]', "Z = np.where(np.isinf(Z), 2, Z)  # neurons that nothing links",
+      'Z = p.dendrograms["connectivity"].copy()',
+      "linked = np.isfinite(Z[:, 2])",
+      "Z[~linked, 2] = 1.1 * Z[linked, 2].max(initial=1)  # neurons that nothing links are joined at the top",
       "fig, ax = plt.subplots()", "hierarchy.dendrogram(Z, ax=ax, no_labels=True)", 'fig.savefig("dendrogram.png")')
   }
   if (has("table")) lines.push("", "# One row per neuron", 'p.table().to_csv("neurons.csv", index=False)')
   if (has("save")) lines.push("", '# Continue later with cc.open("my_project")', 'p.save("my_project")')
-  if (has("show")) lines.push("", "# Look at the neurons and their shapes with bigclust, in the browser", "p.show()")
+  if (has("show")) lines.push("", "# Look at the neurons and their shapes with bigclust, in the browser. This only works while Python",
+    "# runs, so use a notebook, or start a script with `python -i`", "p.show()")
   if (has("map") || has("dendrogram")) notes.push("Drawing needs matplotlib: pip install matplotlib.")
   if (known.length) notes.push("Datasets need a login once. The guide of connecto explains how.")
   return { code: [...imports, "", ...lines].join("\n") + "\n", notes }

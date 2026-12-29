@@ -19,6 +19,6 @@ import cocoa as cc
 import connecto as co
 import pandas as pd
 
-hb, mcns = cc.Neurons(co.Hemibrain(), "PS008"), cc.Neurons(co.MaleCNS(), "PS008")
+hb, mcns = cc.Neurons(co.Hemibrain(), "/PS008.*"), cc.Neurons(co.MaleCNS(), "/PS008.*")
 G = cc.GraphMapper().graph(pd.concat([hb.labels, mcns.labels]), around="PS008")    # a networkx graph
 ```
