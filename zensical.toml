@@ -24,6 +24,7 @@ nav = [
   { "How labels are aligned" = "aligning.md" },
   { "Comparing connections" = "comparing.md" },
   { "Datasets" = "datasets.md" },
+  { "Gotchas" = "gotchas.md" },
   { "Examples" = "recipes.md" },
   { "Reference" = "reference.md" },
   { "Coming from version 0.3" = "migration.md" },

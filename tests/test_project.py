@@ -224,6 +224,25 @@ def test_one_cluster_with_most_neurons_is_reported():
         p.cluster(balance=lambda counts, shares: counts.sum(axis=1) == 120)
 
 
+def test_a_tiny_group_is_named_as_the_reason():
+    """Such as midline neurons, of which there are too few for all clusters."""
+    p = project(types=[f"T{i}" for i in range(8)])
+    p.neurons.loc[[0], "group"] = "x_center"
+    with pytest.warns(UserWarning, match="One cluster has") as found:
+        p.cluster()
+    text = str(found[0].message)
+    assert "due to the group 'x_center', which has only 1 of the 320 neurons" in text
+    query = text.split('p.subset("')[1].split('")')[0]
+    q = p.subset(query)
+    assert len(q) == len(p) - 1 and q.cluster().clusters["cluster"].max() > 5
+    # But nobody should remove a whole dataset
+    p = project(types=[f"T{i}" for i in range(8)])
+    p = p.subset((p.neurons.dataset == "x") | (p.neurons.index == len(p) - 1))
+    with pytest.warns(UserWarning, match="One cluster has") as found:
+        p.cluster()
+    assert "p.subset" not in str(found[0].message)
+
+
 @pytest.mark.parametrize("settings, error", [
     ({"balance": "fair"}, "must be one of equal, proportional"),
     ({"by": "side"}, "no column 'side'"),

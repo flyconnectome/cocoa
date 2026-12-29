@@ -24,6 +24,7 @@ PAGES = {
     "comparing.md": "How to find connections that differ between two brains, and how to simulate completeness.",
     "datasets.md": "What cocoa knows about each dataset, how to change it, and which have a file with all connections.",
     "notebooks.md": "Links to notebooks with complete analyses and their results.",
+    "gotchas.md": "Common mistakes that do not raise an error but give misleading results. Read this before an analysis.",
     "recipes.md": "The whole interface in short examples. Read this one first.",
     "reference.md": "All functions and classes with their arguments.",
 }
