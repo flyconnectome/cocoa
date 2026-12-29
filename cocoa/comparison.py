@@ -2,6 +2,7 @@
 
 import itertools
 
+from collections.abc import Mapping
 from typing import NamedTuple
 
 import numpy as np
@@ -12,11 +13,12 @@ from scipy.stats import false_discovery_control
 
 from .alignment import match
 from .edges import slices
+from .ids import with_ids
 from .labels import as_list
 from .mapping import GraphMapper
 from .neurons import Neurons
 
-__all__ = ["agreement", "compare", "differences"]
+__all__ = ["agreement", "compare", "differences", "label_edges"]
 
 # Types with few synapses count as much as this many with the ratio of the whole datasets
 PRIOR = 50
@@ -102,6 +104,39 @@ def compare(
     return result
 
 
+def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame) -> pd.DataFrame:
+    """Add up connections between neurons to connections between their labels.
+
+    ```python
+    mapping = cc.GraphMapper().map(pd.concat([mcns.labels, fw.labels]))
+    types = cc.label_edges(mcns.edges, mapping[mapping.dataset == "malecns"])
+    ```
+
+    Args:
+        edges: Connections with the columns `pre`, `post` and `weight`, and maybe `roi`, which is kept.
+        labels: The label of each neuron: a dictionary, or a table with the columns `id` and
+            `label`. Connections with other neurons are left out.
+
+    Returns:
+        A table with the same columns, in which `pre` and `post` are labels.
+    """
+    if isinstance(labels, pd.DataFrame):
+        if "dataset" in labels and labels.dataset.nunique() > 1:
+            raise ValueError("The labels are from several datasets, and IDs can be in more than one. Select one.")
+        labels = with_ids(labels, "labels").drop_duplicates("id").set_index("id").label
+    labels = pd.Series(labels, dtype=object).dropna()
+    codes, names = pd.factorize(labels, sort=True)
+    known, parts = pd.Index(labels.index), []
+    by = ["pre", "post", *(["roi"] if "roi" in edges else [])]
+    for part in slices(edges):
+        part = part[part.pre.isin(known) & part.post.isin(known)]
+        part = part.assign(pre=codes[known.get_indexer(part.pre)], post=codes[known.get_indexer(part.post)])
+        parts.append(part.groupby(by, as_index=False, observed=True).weight.sum())
+    result = pd.concat(parts, ignore_index=True)
+    result = result.groupby(by, as_index=False, observed=True).weight.sum() if len(parts) > 1 else result
+    return result.assign(pre=names.take(result.pre), post=names.take(result.post))
+
+
 def agreement(weights: pd.DataFrame, *, bins: list[float] | None = None) -> pd.DataFrame:
     """How often a connection of a given strength is found again, and how strong it is there.
 
@@ -176,7 +211,8 @@ def differences(
             - the synapses in all groups
             - `expected`: the synapses in `b` to expect from those in `a`
             - `fold`: how many times stronger it is than expected
-            - `p`: the fraction of connections in the baseline that differ at least as much
+            - `p`: the fraction of connections in the baseline that differ at least as much. It is 1 if
+              one side is stronger and the other one weaker than expected
             - `q`: the fraction of false findings to expect among all rows up to this one. With only
               a few thousand connections, it cannot get small, however large a difference is
     """
@@ -266,7 +302,14 @@ def _usual_spread(usual, min_synapses, size=500):
     limits = np.unique(np.quantile(n, np.linspace(0, 1, min(len(n) // size, 50) + 1)))[1:-1]
     classes = pd.DataFrame({"n": np.log(n), "z": z}).groupby(np.searchsorted(limits, n, "right"))
     at, spread = classes.n.mean().to_numpy(), np.maximum(classes.z.quantile(0.95).to_numpy(), 1)
-    return lambda n: np.exp(np.interp(np.log(np.maximum(n, 1)), at, np.log(spread)))
+
+    def usual_at(n):
+        n = np.log(np.maximum(n, 1))
+        # Beyond the strongest class, sides differ by the same percentage, which is a growing number
+        # of units of chance
+        return np.exp(np.interp(n, at, np.log(spread)) + np.maximum(n - at[-1], 0) / 2)
+
+    return usual_at
 
 
 def _agreed(deviations) -> np.ndarray:

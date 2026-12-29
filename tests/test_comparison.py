@@ -84,6 +84,25 @@ def test_only_types_that_all_groups_have(capsys):
         cc.compare(x, y, verbose=False)
 
 
+def test_connections_between_labels():
+    e = pd.DataFrame({"pre": [1, 2, 1, 9], "post": [3, 3, 3, 3], "roi": ["AL", "AL", "LH", "AL"], "weight": [1, 2, 4, 8]})
+    want = pd.DataFrame({"pre": "A", "post": "B", "roi": ["AL", "LH"], "weight": [3, 4]})
+    table = pd.DataFrame({"dataset": "x", "id": [1, 2, 3, 4], "label": ["A", "A", "B", None]})
+    for labels in ({1: "A", 2: "A", 3: "B"}, table):
+        pd.testing.assert_frame_equal(cc.label_edges(e, labels), want, check_dtype=False)
+    assert cc.label_edges(e.drop(columns="roi"), table).weight.tolist() == [7]
+    with pytest.raises(ValueError, match="from several datasets"):
+        cc.label_edges(e, pd.concat([table, table.assign(dataset="y")]))
+
+
+def test_drawing_for_types_is_the_same_as_for_neurons():
+    e = pd.DataFrame({"pre": range(20), "post": range(100, 120), "weight": range(20)})
+    types = cc.label_edges(e, {i: "A" if i < 100 else "B" for i in range(120)})
+    a = cc.noise.sample(types, seen=0.4, target=0.5, n=4000).iloc[0]
+    b = cc.noise.sample(e, seen=0.4, target=0.5, n=4000, seed=1).sum()
+    assert a.mean() == pytest.approx(b.mean(), rel=0.02) and a.std() == pytest.approx(b.std(), rel=0.05)
+
+
 # --------------------------------------------------------------------- agreement
 
 

@@ -24,8 +24,8 @@ computation (`knnect`, the new Rust library).
 | Heavy computation | `knnect`, a separate Rust library used by cocoa and bigclust-web |
 | Distance matrix | Never built by default. Available for small sets on request |
 | Dendrogram | Equal in rank to an embedding: a named result that is saved with the project. Showing it in bigclust-web is parked |
-| `Comparison`, flow models | Removed. Some comparison methods return as functions (phase 6) |
-| Noise models | Parked. The design below leaves room for them (phase 6) |
+| `Comparison`, flow models | Removed. Comparisons are functions now (phase 6) |
+| Noise models | Functions that simulate completeness (phase 6) |
 | Python | 3.11 or newer, because connecto needs it |
 | Tests | Run automatically on every push and pull request, from phase 0 |
 | Documentation | Minimal, on GitHub Pages |
@@ -87,21 +87,14 @@ summed over neuropils, limited to the neurons that matter and checked against th
 Downloading and caching the *official* edge file of a release goes into connecto, as it is
 useful without cocoa.
 
-### Room for the noise models
+### Comparisons and noise
 
-The noise models need three things, which the design provides from the start:
-
-1. **Edges can keep their neuropil** (`by_roi=True`), as completeness is given per neuropil.
-2. **Anything that produces edges can replace them.** A noise model is a function from
-   `Edges` to `Edges`, so its result can go into `Neurons`, `align` or a comparison.
-3. **Labelled edges exist without a project:** `cc.label_edges(edges, labels)` gives type to
-   type weights. Comparisons and noise models both start there.
-
-```python
-truth = cc.noise.upscale(fw.edges, completeness)          # later
-draws = cc.noise.sample(truth, target_completeness, n=100)
-cc.compare_edges(fw, mcns, expected=draws)                # is this difference real?
-```
+- **Edges can keep their neuropil** (`by_roi=True`), as completeness is given per neuropil.
+- **Anything that produces edges can replace them.** The noise model is a function from edges to
+  edges, so its result can go into `Neurons`, `align` or a comparison.
+- **Labelled edges exist without a project:** `cc.label_edges(edges, labels)` gives type to type weights.
+- **The yardstick for differences is the brain itself.** `cc.differences` compares them with those
+  between its two sides, not with a model. See phase 6 for why.
 
 ## Sparse dendrograms
 
@@ -274,9 +267,25 @@ What was learned:
 
 ### 6. Return of the parked parts
 
-- [ ] Comparison functions: edge weights between datasets, fraction of edges found,
-  probability of finding an edge given its weight.
-- [ ] Noise models as described above.
+- [x] Comparison functions: `compare`, `agreement`, `differences`, `label_edges`.
+- [x] Noise models: `noise.sample` and `noise.upscale`.
+- [ ] Assigning synapses of fragments to the nearest neuron (`PotentialConnectivityModel` in 0.3).
+  Not started. It needs the positions of all synapses.
+
+What was learned, from the central brains of FlyWire and the male CNS (269,000 connections between types):
+
+- Between the two sides of one brain, the variance of connections with 11 to 20 synapses is 3 times that
+  of chance, and 7 times for 100 to 300 synapses. A model of missing synapses alone calls most
+  connections different, also between the two sides.
+- Left and right are a fair yardstick across brains: judged by the other brain, 3 to 7% of the
+  differences between both sides are below p = 0.05, and 0.07 to 0.15% below 0.001.
+- One side alone singles out no connection between the two brains (q < 0.1). Both sides
+  together single out about 4,000, and none for left against right.
+- Scaling by the total of both types explains about half of the excess variance between brains. It makes
+  completeness per neuropil unnecessary for this.
+- The prototype took the scaled up number of synapses as certain, and so underestimated the spread:
+  4.2 instead of 6.1 for a connection with 30 synapses.
+- neuPrint has the completeness per neuropil of hemibrain, FlyWire, the male CNS and MANC.
 
 ## Tests, documentation and publishing
 

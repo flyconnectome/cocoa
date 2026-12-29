@@ -30,6 +30,20 @@
 
 ::: cocoa.EqualBalance
 
+## Comparing connections
+
+::: cocoa.compare
+
+::: cocoa.agreement
+
+::: cocoa.differences
+
+::: cocoa.label_edges
+
+::: cocoa.noise.sample
+
+::: cocoa.noise.upscale
+
 ## Saving and showing
 
 ::: cocoa.storage.save

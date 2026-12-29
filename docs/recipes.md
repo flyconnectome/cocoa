@@ -111,6 +111,22 @@ p = cc.align(fish)
 p.add("2hop", features=cc.two_hop(fish, keep=200))
 ```
 
+## Compare connections
+
+```python
+w = cc.compare(a, b, split_by="side")       # synapses between types, one column per group
+cc.agreement(w)                             # how often connections are found again, by strength
+
+sides = [("a_left", "a_right"), ("b_left", "b_right")]
+d = cc.differences(w, *map(list, sides), baseline=sides)
+d[d.q < 0.1]                                # larger differences than between the sides of a brain
+
+fewer = cc.noise.sample(n.edges, target=0.5)    # half of the synapses
+cc.Neurons(ds, n.ids, edges=fewer)
+```
+
+[Comparing connections](comparing.md) explains what the results mean.
+
 ## Save, open, show
 
 ```python

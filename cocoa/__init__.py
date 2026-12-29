@@ -4,7 +4,7 @@ from . import noise
 from .__version__ import __version__
 from .alignment import align
 from .clusters import EqualBalance, ProportionalBalance
-from .comparison import agreement, compare, differences
+from .comparison import agreement, compare, differences, label_edges
 from .edges import read_edges
 from .features import Features
 from .labels import RECIPES, Recipe, make_labels
@@ -17,7 +17,7 @@ from .viewer import show
 
 __all__ = [
     "agreement", "align", "compare", "differences", "EqualBalance", "Features", "GraphMapper",
-    "make_labels", "Neighbors", "Neurons", "noise", "Project", "ProportionalBalance", "read_edges",
+    "label_edges", "make_labels", "Neighbors", "Neurons", "noise", "Project", "ProportionalBalance", "read_edges",
     "Recipe", "RECIPES", "show", "two_hop",
     "__version__",
 ]

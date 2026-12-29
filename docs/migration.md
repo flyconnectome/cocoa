@@ -23,6 +23,9 @@ is fetched by [connecto](https://schlegelp.github.io/connecto/).
 | `cl.to_table(clusters=...)` | `p.table()` |
 | `cl.plot_umap()` | `p.embed()`, then `p.embeddings["connectivity"]` or `p.show()` |
 | `cl.to_bigclust_project(path)` | `p.save(path)` |
+| `cc.Comparison(a, b).compile().adj_` | `cc.compare(a, b)`, see [Comparing connections](comparing.md) |
+| `comp.plot_edge_prob()`, `comp.plot_pairwise_edgeweights()` | `cc.agreement(w)` |
+| `GroundTruthModel(ds).compile().sample(...)` | `cc.noise.sample(...)` |
 | `cc.GraphMapper(a, b).compile().mappings_` | `cc.GraphMapper().map(pd.concat([a.labels, b.labels]))` |
 
 ## What is different in the results
@@ -40,5 +43,5 @@ is fetched by [connecto](https://schlegelp.github.io/connecto/).
 
 ## What is gone
 
-`Comparison` and the models of noise and of flow are not part of 1.0. The first two are to
-come back in a new form, see [the plan](PLAN.md). The last version with them is 0.3.1.
+The models of flow, and assigning synapses of fragments to the nearest neuron
+(`PotentialConnectivityModel`). The last version with them is 0.3.1.

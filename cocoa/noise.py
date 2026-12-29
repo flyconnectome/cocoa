@@ -63,7 +63,8 @@ def sample(
 
     Args:
         edges: Connections with the columns `pre`, `post` and `weight`, and `roi` if completeness
-            differs between neuropils. Neurons can also be types.
+            differs between neuropils. If only connections between types matter, add them up with
+            `cocoa.label_edges` first. That is much faster, and just as exact.
         seen: Which fraction of the synapses was found in this data. See `upscale`.
         target: Which fraction is to be found. Multiply it with the fraction of synapses
             that a detector finds, if that differs, too.
