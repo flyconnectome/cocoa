@@ -11,19 +11,19 @@ import cocoa as cc
 import connecto as co
 
 fw = cc.Neurons(co.FlyWire(), "/FC1.*")
-hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
+mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
 
-p = cc.align(fw, hb, split_by="side")    # one table with columns that mean the same in both
-p.embed().cluster()                      # a map, and clusters with neurons of both datasets
+p = cc.align(fw, mcns, split_by="side")  # find shared types, and count synapses with each of them
+p.embed().cluster()                      # UMAP embedding, and clusters with neurons from both datasets
 p.table()                                # one row per neuron
-p.show()                                 # in the browser
+p.show()                                 # open in the browser
 ```
 
-It works for whole brains, too: the optic lobes of FlyWire and the male CNS, 167,000 neurons, take 3
-minutes and 5 GB of memory on a laptop.
+It scales to large datasets. Comparing the optic lobes of FlyWire and the male CNS (167,000 neurons) takes
+3 minutes and 5 GB of memory on a laptop.
 
-There are recipes for hemibrain, FlyWire, the male CNS, MANC, BANC and Aedes. Any other dataset works if
-you say where its labels are.
+cocoa supports hemibrain, FlyWire, the male CNS, MANC, BANC and Aedes. For other datasets, specify which
+annotations contain cell types.
 
 ## Install
 
@@ -45,13 +45,13 @@ dataset.
 - [Code builder](https://flyconnectome.github.io/cocoa/builder/): choose datasets, neurons and results, and get the code
 - [Concepts](https://flyconnectome.github.io/cocoa/concepts/): how neurons are matched and clusters found
 - [How labels are aligned](https://flyconnectome.github.io/cocoa/aligning/): an interactive illustration
-- [Comparing connections](https://flyconnectome.github.io/cocoa/comparing/): which differences between two brains are unusual
+- [Comparing connections](https://flyconnectome.github.io/cocoa/comparing/): find connections that differ between two brains
 - [Datasets](https://flyconnectome.github.io/cocoa/datasets/)
 - [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)
-- [llms.txt](https://flyconnectome.github.io/cocoa/llms.txt): the documentation for coding agents. Give yours this link
+- [llms.txt](https://flyconnectome.github.io/cocoa/llms.txt): documentation for coding agents
 
-Notebooks with results are in [examples/](https://github.com/flyconnectome/cocoa/tree/main/examples):
+The [notebooks](https://flyconnectome.github.io/cocoa/notebooks/) show complete analyses with their results:
 
 - [`0_flywire_hemibrain_FC1-3`](https://github.com/flyconnectome/cocoa/blob/main/examples/0_flywire_hemibrain_FC1-3.ipynb): a small group of neurons
 - [`1_malecns_flywire_mapping`](https://github.com/flyconnectome/cocoa/blob/main/examples/1_malecns_flywire_mapping.ipynb): which types of two datasets match

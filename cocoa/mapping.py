@@ -19,33 +19,33 @@ CLUMP = 20
 
 
 class GraphMapper:
-    """Finds the labels that datasets share, from a table of labels.
+    """Find labels that several datasets share.
 
     ```python
     mapper = cc.GraphMapper(synonyms={"Giant Fiber": "DNp01"})
     p = cc.align(hb, mcns, mapper=mapper)
     ```
 
-    With a single dataset, each neuron gets its most specific label, which is the one of the dataset
-    itself that the fewest neurons have.
+    With a single dataset, each neuron gets its most specific label: the label from the dataset itself that
+    is shared by the fewest neurons.
 
     Args:
         strict: Only match labels of the same vocabulary. The hemibrain type "PS008" then
             matches the column `hemibrainType` of the male CNS, but not its column `type`.
-        allow_indirect: Also match neurons through other neurons that have a label with each.
+        allow_indirect: Also match neurons that are only connected through other neurons.
         synonyms: Pairs of labels that mean the same.
         exclude: Labels to ignore, also as patterns such as "/KC". See `Recipe`.
-        keep: Labels to use even if not all datasets have them.
-        names: What to call neurons that belong together: "first" uses the simplest of their
-            labels, and "all" lists all of them, separated by semicolons.
-        min_share: Ignore a name from another dataset if it does not fit the type of a neuron: less
-            than this share of the neurons with this name have this type, and the name is just as
-            rare within the type, or mostly belongs to another one without being common in this
-            one. These are mistakes in most cases, and a single one can tie two large types
-            together. 0 to use all names.
-        prefer_groups: With a single dataset, treat groups like any other label. They approximate
-            types within the dataset, and are usually finer than those. By default, they are only
-            used for neurons without a type.
+        keep: Labels to use even if they do not occur in all datasets.
+        names: How to name matched neurons: "first" uses the simplest of their labels, "all" combines all
+            labels, separated by semicolons.
+        min_share: Threshold for ignoring likely annotation errors. A label from another dataset is
+            ignored if fewer than this fraction of the neurons with the label have the neuron's type,
+            and the label is also rare within that type: fewer than this fraction of its neurons have it
+            or, if the label mostly belongs to a different type, only a single neuron or fewer than half
+            of them. A single error can otherwise connect two large types. Use 0 to keep all labels.
+        prefer_groups: With a single dataset, treat groups like any other label. Groups approximate cell
+            types within the dataset, and are usually finer. By default, they are only used for neurons
+            without a type.
     """
 
     def __init__(
@@ -74,11 +74,11 @@ class GraphMapper:
     def map(self, labels: pd.DataFrame) -> pd.DataFrame:
         """The shared label of each neuron, as a table with `dataset`, `id` and `label`.
 
-        Neurons without one are left out.
+        Neurons without a shared label are excluded.
 
         Args:
-            labels: Labels of all datasets, as in `Neurons.labels`. Use those of all neurons, not
-                only the ones to compare, as their partners need labels, too.
+            labels: Labels of all datasets, as in `Neurons.labels`. Include the labels of all neurons, not
+                only of those to compare, because partners need labels as well.
         """
         n_datasets = labels.dataset.nunique()  # all of them, even if no label is left of one
         every = self._prepare(labels)
@@ -106,10 +106,10 @@ class GraphMapper:
         return mapping.sort_values(["dataset", "id"], ignore_index=True)
 
     def graph(self, labels: pd.DataFrame, around: str | Iterable[str]) -> nx.Graph:
-        """Everything that is connected with some labels, to see why neurons were matched.
+        """The part of the graph that is connected to the given labels. Shows why neurons were matched.
 
-        Neurons with the same labels are one node, with their dataset as `dataset`, their number
-        as `size` and their IDs as `ids`. The other nodes are labels.
+        Neurons with the same labels are combined into one node with the attributes `dataset`, `size`
+        (neuron count) and `ids`. All other nodes are labels.
         """
         around = as_list(around)
         labels = self._fitting(self._prepare(labels))

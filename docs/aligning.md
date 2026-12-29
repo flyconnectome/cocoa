@@ -1,18 +1,18 @@
 # How labels are aligned
 
-Neurons can only be compared by their partners if these have the same names in all datasets. cocoa finds such
-names by drawing neurons and labels as a graph. Go through the steps one by one, and change the neurons to see
-what happens. The numbers of neurons are made up.
+To compare neurons by their partners, the partners need the same labels in all datasets. cocoa finds these shared
+labels with a graph of neurons and labels. The example below shows each step. The neuron counts are made up.
 
 <div>
-<cocoa-align>This illustration needs JavaScript. <a href="concepts.md#finding-shared-labels">Concepts</a>
-explains the same in words.</cocoa-align>
+<cocoa-align>This illustration requires JavaScript. <a href="concepts.md#finding-shared-labels">Concepts</a>
+describes the method in words.</cocoa-align>
 </div>
 
-This runs the same method as `cc.GraphMapper`, for two datasets. In cocoa, neurons can have more labels than two,
-and there can be more datasets. [Concepts](concepts.md#finding-shared-labels) explains how to change the result.
+The illustration uses the same algorithm as `cc.GraphMapper`, simplified to two datasets with one or two labels per
+neuron. [Concepts](concepts.md#finding-shared-labels) explains how to adjust it.
 
-For your own data, this shows what is connected with a label:
+[This notebook](https://github.com/flyconnectome/cocoa/blob/main/examples/1_malecns_flywire_mapping.ipynb) matches all cell types of the male CNS and FlyWire. To see the graph
+around a label in real data:
 
 ```python
 import cocoa as cc

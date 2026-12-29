@@ -33,42 +33,41 @@ MADE_FROM = {
 
 @dataclass(repr=False, eq=False)
 class Project:
-    """Neurons, and everything that was computed for them. Made by `align`.
+    """Neurons with their features, neighbours, embeddings and clusters. Created by `align`.
 
     ```python
     p.find_neighbors().embed().build_dendrogram().cluster()
     p.table()
     ```
 
-    Every step stores its result under a name, "connectivity" if you do not choose another, and
-    returns the project. A step that is missing runs with default settings. Repeating a step
-    removes what was made from its previous result. Results are ordinary tables and arrays with
-    one row per neuron, always in the order of `neurons`.
+    Each step stores its result under a name ("connectivity" by default) and returns the project. Required
+    steps that have not been run are run with default settings. Repeating a step removes all results that
+    were based on the previous one. Results are pandas tables and NumPy arrays with one row per neuron, in
+    the order of `neurons`.
 
-    The neurons of a project must not change, as the results would no longer fit. Use `subset`
-    for some of them. Adding columns to `neurons` is fine.
+    Do not add, remove or reorder rows in `neurons`. Use `subset` to select neurons. You can add columns.
 
     Args:
         neurons: One row per neuron:
 
             - `dataset` and `id`
-            - `group`: which neurons it is from, such as "malecns_left"
-            - `label`: the most specific label that its own dataset has for it
-            - `shared_label`: the label it shares with the other datasets
-            - `cn_frac`: which fraction of its synapses the features cover
-            - what is known of its side, class and transmitter, and `label_flywire` and so on for
-              its name in the vocabulary of others
-        features: What neurons are compared by, by name. `align` makes "connectivity".
+            - `group`: the group of the neuron, such as "malecns_left"
+            - `label`: the most specific label from its own dataset
+            - `shared_label`: the label shared with the other datasets
+            - `cn_frac`: the fraction of its synapses that are covered by the features
+            - annotations such as side, class and transmitter, and labels from other datasets, such as
+              `label_flywire`
+        features: The features used to compare neurons, by name. `align` creates "connectivity".
         mapping: The shared labels of all neurons in the datasets, including partners.
         neighbors: Nearest neighbours by name.
         embeddings: Positions in two dimensions by name.
-        dendrograms: Linkages as in SciPy, by name. Neurons that no neighbours link are joined at an
-            infinite height.
-        clusters: A number for each neuron, by the name of the column in `table`.
-        history: What was done, with all settings.
+        dendrograms: SciPy linkages, by name. Neurons that are not linked through nearest neighbours are
+            joined at an infinite height.
+        clusters: Cluster numbers for each neuron, by the name of the column in `table`.
+        history: All steps with their settings.
         info: Settings for bigclust, as in the file `info` of its projects: `name`, `description`,
             `neuroglancer` and others.
-        verbose: Say what is done without being asked for.
+        verbose: Print a message when required steps are run automatically.
     """
 
     neurons: pd.DataFrame
@@ -100,15 +99,15 @@ class Project:
     def find_neighbors(
         self, name: str = "connectivity", *, k: int = 10, per: str | None = "group", metric: str = "cosine"
     ) -> "Project":
-        """Find the most similar neurons of each neuron. Exact, and needed for all other steps.
+        """Find the nearest neighbours of each neuron. The search is exact. All other steps depend on it.
 
         Args:
             name: Which features to compare.
-            k: How many neighbours to find.
-            per: Find so many in *every* group, or in every value of another column of `neurons`,
-                such as "dataset". Otherwise, neurons of one dataset can have all their neighbours
-                in the same dataset. None for `k` neighbours among all neurons.
-            metric: "cosine" compares proportions, and "euclidean" also the numbers of synapses.
+            k: The number of neighbours.
+            per: Find `k` neighbours in *each* group, or for each value of another column of `neurons`,
+                such as "dataset". Use None to find `k` neighbours among all neurons. They can then all come
+                from the same dataset.
+            metric: "cosine" compares the relative strength of connections, "euclidean" the synapse counts.
         """
         X = _get(self.features, name, "features").X
         groups = None if per is None else self._column(per)
@@ -116,11 +115,12 @@ class Project:
         return self._did("find_neighbors", name, k=k, per=per, metric=metric)
 
     def embed(self, name: str = "connectivity", *, init: str | None = None, **settings) -> "Project":
-        """Lay neurons out in two dimensions with UMAP, so that similar ones are close.
+        """Calculate a two-dimensional UMAP embedding.
 
         Args:
             name: Which neighbours to use.
-            init: Start from the embedding with this name, so that the two can be compared.
+            init: Name of an embedding to use as the starting point. This makes the two embeddings easier
+                to compare.
             **settings: See `knnect.umap`: `min_dist`, `spread`, `epochs`, `seed` and more.
         """
         indices, distances, _ = self._neighbors(name)
@@ -129,16 +129,16 @@ class Project:
         return self._did("embed", name, init=init, **settings)
 
     def build_dendrogram(self, name: str = "connectivity", *, method: str | None = None) -> "Project":
-        """Join the most similar neurons and clusters, again and again.
+        """Build a dendrogram by hierarchical clustering.
 
-        Only clusters that are linked by neighbours are joined, so distances between all neurons
-        are not needed. With more neighbours, the result gets closer to that of all distances.
+        Only clusters that are linked by nearest neighbours are joined, so no distance matrix is needed.
+        With more neighbours, the result gets closer to that of a full distance matrix.
 
         Args:
             name: Which features and neighbours to use.
-            method: "ward", which is the default if there are features and best in most cases, or
-                "average" for neighbours alone. It splits off outliers first, so cut it at a
-                height and not into a number of clusters.
+            method: "ward" (default if there are features, and recommended in most cases) or "average"
+                (default for neighbours without features). "average" separates outliers first, so cut it at
+                a height instead of into a fixed number of clusters.
         """
         nb = self._neighbors(name)
         metric = nb.metric
@@ -175,20 +175,20 @@ class Project:
     ) -> "Project":
         """Cut a dendrogram into clusters.
 
-        By default, clusters are as small as possible, as long as they have a balanced mix of
-        neurons from all groups. That is the way to find cell types with several datasets.
-        Neurons that are not linked by neighbours are never in the same cluster, however it is cut.
+        By default, this returns the smallest clusters that still contain a balanced mix of neurons from
+        all groups. Use this to find cell types across datasets. Neurons that are not linked through nearest
+        neighbours are always in different clusters.
 
         Args:
             name: Which dendrogram to cut.
-            balance: What counts as balanced: "proportional" expects groups to have the same share
-                as among all neurons, and "equal" about as many neurons of each. See
+            balance: "proportional" requires each group to have about the same share of a cluster as of all
+                neurons. "equal" requires about the same number of neurons from each group. See
                 `cut_balanced`.
-            by: What to balance: a column of `neurons`, such as "dataset".
-            min_height: Do not split clusters below this height, even if it could be done.
-            max_height: Always split clusters above this height, even if parts are not balanced.
-            n: Instead, cut into this many clusters, whatever their mix.
-            height: Instead, cut at this height, whatever their mix.
+            by: The column of `neurons` that defines the groups, such as "dataset".
+            min_height: Do not split clusters below this height.
+            max_height: Always split clusters above this height, even if the result is not balanced.
+            n: Cut into this number of clusters instead, without using groups.
+            height: Cut at this height instead, without using groups.
             column: Name of the result, which becomes a column of `table`.
         """
         if column in self.neurons:
@@ -225,13 +225,13 @@ class Project:
         columns: "Iterable[str] | pd.DataFrame | None" = None,
         ids: Iterable[int] | None = None,
     ) -> "Project":
-        """Add something else to compare neurons by, such as their shape.
+        """Add other features to compare neurons by, such as their morphology.
 
         Args:
-            name: What to call it. Existing results with this name are replaced.
+            name: Name of the features. Existing results with this name are replaced.
             features: A table or matrix with one row per neuron.
-            neighbors: Or only neighbours, as from NBLAST: two arrays with the row numbers of the
-                neighbours and with their distances, nearest first. Distances should be 0 for
+            neighbors: Nearest neighbours instead of features, for example from NBLAST: two arrays with the
+                row numbers and the distances of the neighbours, nearest first. Distances should be 0 for
                 identical neurons and 1 for unrelated ones.
             columns: Names of the features.
             ids: The neuron of each row, if the rows of `features` are in another order.
@@ -250,17 +250,17 @@ class Project:
         return self._put(name, new)._did("add", name, what=type(new).__name__.lower())
 
     def combine(self, names: list[str], *, name: str = "combined", weights: list[float] | None = None) -> "Project":
-        """Compare neurons by several things at once, such as connections and shape.
+        """Combine several kinds of features, such as connectivity and morphology.
 
-        If all of them have features, similarities are averaged, and the next steps work as for
-        any other features. Otherwise, distances to all known neighbours are averaged. Neurons
-        that are not listed as neighbours count as unrelated, unless there are features. Neurons
-        without any features of one kind count as less similar to those that have some.
+        If all of them have features, their similarities are averaged. The next steps work as for
+        any other features. If one of them only has neighbours, the distances to all known
+        neighbours are averaged, and pairs that are not neighbours are treated as unrelated (distance
+        1). If a neuron has no features of one kind, its similarity to others is underestimated.
 
         Args:
-            names: What to combine.
-            name: What to call the result.
-            weights: How much each counts. The same by default.
+            names: Names of the features or neighbours to combine.
+            name: Name of the result.
+            weights: The weight of each kind. Equal by default.
         """
         names = [names] if isinstance(names, str) else list(names)
         if len(set(names)) < max(len(names), 2):
@@ -272,7 +272,7 @@ class Project:
         for n in names:
             if n in self.features and (none := (self.features[n].X.getnnz(axis=1) == 0).sum()):
                 warnings.warn(
-                    f"{none:,} neurons have no {n!r} features, which makes them less similar to all that do.",
+                    f"{none:,} neurons have no {n!r} features, so their similarity to other neurons is underestimated.",
                     stacklevel=2,
                 )
         of = "features" if all(n in self.features for n in names) else "neighbors"
@@ -288,7 +288,7 @@ class Project:
     # ----------------------------------------------------------------- looking
 
     def table(self) -> pd.DataFrame:
-        """One row per neuron with everything known about it, including its clusters."""
+        """A table with one row per neuron, including annotations and clusters."""
         return self.neurons.assign(**self.clusters)
 
     def distances(self, name: str = "connectivity", *, metric: str = "cosine", limit: int = 10_000) -> np.ndarray:
@@ -297,8 +297,8 @@ class Project:
         Args:
             name: Which features to compare.
             metric: "cosine" or "euclidean".
-            limit: Refuse this for more neurons, as the matrix grows with the square of their
-                number: 100,000 neurons need 40 GB.
+            limit: Raise an error for more neurons than this. The size of the matrix grows with the square
+                of the neuron count: 100,000 neurons require 40 GB.
         """
         if len(self) > limit:
             raise ValueError(
@@ -309,7 +309,7 @@ class Project:
         return all_distances(_get(self.features, name, "features").X, metric)
 
     def subset(self, which: str | Iterable) -> "Project":
-        """A new project with some of the neurons, but without results, as these depend on the others.
+        """Create a new project with some of the neurons. Results have to be calculated again.
 
         Features and neighbours of your own are kept.
 
@@ -346,13 +346,13 @@ class Project:
         return self
 
     def show(self, *, browser: bool = True, **settings) -> str:
-        """Open in the browser with bigclust. Returns the address.
+        """Open the project in bigclust, in the browser. Returns the URL.
 
-        Nothing is uploaded: the project is served to your own computer only, for as long as
-        Python runs. Use `cocoa.show` for a project that you have saved.
+        No data is uploaded. The project is served from your own computer while Python is running. Use
+        `cocoa.show` for saved projects.
 
         Args:
-            browser: Whether to open the browser. Otherwise, only the address is returned.
+            browser: Open the browser. If False, only return the URL.
             **settings: Such as `meshes` and `neuropil`. See `cocoa.storage.save`.
         """
         from .viewer import show_project

@@ -58,14 +58,14 @@ def save(
     Args:
         project: What to save. Without any embedding, one is made first, as bigclust needs one.
         path: The folder.
-        name: Shown in bigclust. The name of the folder by default.
-        description: Also shown in bigclust.
-        meshes: For each dataset, where bigclust finds the shapes of neurons, in the notation of
-            Neuroglancer. By default those of connecto, in the space of each dataset. Use others
-            to show datasets in the same space.
-        neuropil: The outline of the brain: a file, a web address, or the notation of Neuroglancer.
-        overwrite: Replace the project in this folder, if there is one. Files that cocoa did not write
-            stay.
+        name: Name to show in bigclust. By default, the name of the folder.
+        description: Description to show in bigclust.
+        meshes: Source of the neuron meshes for each dataset, as a Neuroglancer URL. By default, the meshes
+            from connecto, in the space of each dataset. Use transformed meshes to show all datasets in
+            the same space.
+        neuropil: Mesh of the brain: a file, a URL, or a Neuroglancer source.
+        overwrite: Replace the project in this folder, if there is one. Files that were not
+            written by cocoa are kept.
     """
     path = Path(path).expanduser().absolute()
     datasets = list(dict.fromkeys(project.neurons.dataset))
@@ -290,7 +290,7 @@ def _bring(file, folder):
 def open(path: str | Path) -> Project:
     """Open a project that was saved by cocoa, or by bigclust.
 
-    Clusters and annotations that were added in bigclust are there, too.
+    This includes clusters and annotations that were added in bigclust.
 
     Args:
         path: The folder.

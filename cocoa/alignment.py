@@ -26,15 +26,16 @@ def align(
     mapper: GraphMapper | pd.DataFrame | None = None,
     verbose: bool = True,
 ) -> Project:
-    """Describe neurons by their connections to labels that all datasets share.
+    """Find shared labels, and count the synapses of each neuron with each of them.
 
     Args:
         *neurons: Neurons of one or more datasets.
-        split_by: An annotation, such as "side". Neurons are then compared between its values,
-            too, for example left with right. Those without a value are left out.
-        mapper: How to find shared labels, if the defaults of `GraphMapper` do not suit. Or the
-            result: a table with the `label` of each neuron, by `dataset` and `id`.
-        verbose: Say how well it went.
+        split_by: An annotation field, such as "side", to split each dataset into groups. For most
+            datasets, "side" effectively gives you two replicates (one per hemisphere). Neurons without a
+            value are excluded.
+        mapper: A `GraphMapper` with your own settings, or your own mapping as a table with the columns
+            `dataset`, `id` and `label`.
+        verbose: Print a summary.
     """
     table, tables, mapping, mapper = match(neurons, split_by, mapper)
     datasets = list(dict.fromkeys(table.dataset))

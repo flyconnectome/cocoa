@@ -18,6 +18,7 @@ extra_javascript = ["_static/align.js", "_static/builder.js", "_static/widgets.j
 
 nav = [
   { "Getting started" = "index.md" },
+  { "Notebooks" = "notebooks.md" },
   { "Code builder" = "builder.md" },
   { "Concepts" = "concepts.md" },
   { "How labels are aligned" = "aligning.md" },
@@ -26,7 +27,6 @@ nav = [
   { "Examples" = "recipes.md" },
   { "Reference" = "reference.md" },
   { "Coming from version 0.3" = "migration.md" },
-  { "Plan" = "PLAN.md" },
 ]
 
 [project.theme]

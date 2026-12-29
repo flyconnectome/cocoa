@@ -34,23 +34,23 @@ def as_list(x) -> list:
 
 @dataclass(frozen=True)
 class Recipe:
-    """Which annotations of a dataset are labels.
+    """Defines which annotation fields of a dataset are used as labels.
 
     Args:
-        columns: Columns with labels, most specific first, and whose names they hold. The first are
-            those of the dataset itself. A column can have several names, as sources of annotations
-            differ. The first one found is used.
-        optional: Columns that only some sources have, so that nobody has to be told.
-        exclude: Labels to ignore, such as "KC", which stands for thousands of neurons, or "TBD".
+        columns: Annotation fields with labels, most specific first, and the dataset that defined their
+            names. The first field contains the types of the dataset itself. Give several names for a field
+            if they differ between sources of annotations. The first name that exists is used.
+        optional: Fields that only exist in some sources. There is no warning if they are missing.
+        exclude: Labels to ignore, for example because they are too broad ("KC") or placeholders ("TBD").
             Also patterns, which start with a slash as in connecto: "/auto:" for all labels that
             start with "auto:".
-        groups: If given, groups of neurons get labels that start with this, such as
-            "mcns_group_10063". They approximate types within the dataset and are usually finer
-            than its types. A group has the ID of one of its neurons, in the column `group` or as
-            an instance such as "10063_L".
+        groups: Prefix for the labels of groups, such as "mcns_group_10063". Groups approximate cell types
+            within the dataset, and are usually finer. By default, groups are not used.
+            The ID of a group is the ID of one of its neurons. It is stored in the column `group`, or as
+            part of an instance name such as "10063_L".
         group_ids: The column with the IDs that groups use, if they have their own.
-        fine_suffix: A pattern for endings that tell fine types apart. Labels of the first column
-            also count without it: "FB4P_a" is a "FB4P", too.
+        fine_suffix: A pattern for the suffix of subtypes. Labels of the first field are also used without
+            this suffix: "FB4P_a" is also labelled "FB4P".
     """
 
     columns: Mapping[str | tuple[str, ...], str]
@@ -157,7 +157,7 @@ def make_labels(annotations: pd.DataFrame, recipe: Recipe, dataset: str) -> pd.D
     if not found:
         raise ValueError(
             f"The annotations of {dataset} have none of the columns {', '.join(recipe._vocabularies)}. "
-            f"Say where the labels are, for example with `labels=\"type\"`. There are: "
+            f"Specify the fields that contain labels, for example with `labels=\"type\"`. There are: "
             f"{', '.join(map(str, annotations.columns))}."
         )
     parts = [(name, recipe._vocabularies[name], annotations[column]) for name, column in found.items()]

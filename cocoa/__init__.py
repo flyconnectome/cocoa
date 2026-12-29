@@ -1,14 +1,14 @@
 """Compare neurons between connectomes. See https://flyconnectome.github.io/cocoa/.
 
-Coding agents: https://flyconnectome.github.io/cocoa/llms.txt says how to use this in short, and links to
-the documentation as Markdown.
+Coding agents: https://flyconnectome.github.io/cocoa/llms.txt contains a short introduction and
+links to the documentation as Markdown.
 """
 
 from . import noise
 from .__version__ import __version__
 from .alignment import align
 from .clusters import EqualBalance, ProportionalBalance
-from .comparison import agreement, differences, label_edges, type_connections
+from .comparison import agreement, differences, label_edges, t_test, type_connections
 from .edges import read_edges
 from .features import Features
 from .labels import RECIPES, Recipe, make_labels
@@ -23,6 +23,6 @@ __all__ = [
     "agreement", "align", "differences", "EqualBalance", "Features", "GraphMapper",
     "label_edges", "make_labels", "Neighbors", "Neurons", "noise", "Project", "ProportionalBalance", "read_edges",
     "Recipe", "RECIPES", "show", "two_hop",
-    "type_connections",
+    "t_test", "type_connections",
     "__version__",
 ]

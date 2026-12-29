@@ -1,11 +1,12 @@
-"""What a connectome would look like if it had been reconstructed more, or less, completely.
+"""Simulate the effect of completeness on synapse counts.
 
-- `thin` makes data less complete, for example to see whether clusters depend on completeness.
-- `sample` draws what another reconstruction of the same brain could look like.
-- `upscale` gives the synapses to expect if none had been missed.
+- `thin` randomly removes synapses, for example to test whether clusters depend on completeness.
+- `sample` simulates a second reconstruction of the same brain.
+- `upscale` estimates the synapse counts of a complete reconstruction.
 
-To judge whether connections differ between two connectomes, use `cocoa.differences`. Synapses that
-were missed one by one explain only part of how much even the two sides of one brain differ.
+Do not use these functions to test whether connections differ between two connectomes. Missing
+synapses explain only part of the variability, even between the two sides of one brain. Use
+`cocoa.differences`, or `cocoa.t_test` for the method of Berg et al. (2026), instead.
 """
 
 import re
@@ -22,7 +23,7 @@ Completeness = float | Mapping | pd.Series | pd.DataFrame
 
 
 def upscale(edges: pd.DataFrame, seen: Completeness) -> pd.DataFrame:
-    """The synapses to expect if all of them had been found.
+    """Estimate the synapse counts of a complete reconstruction.
 
     ```python
     seen = co.Hemibrain().client.fetch_roi_completeness()
@@ -30,12 +31,12 @@ def upscale(edges: pd.DataFrame, seen: Completeness) -> pd.DataFrame:
     ```
 
     Args:
-        edges: Connections with the columns `pre`, `post` and `weight`. Also with `roi` if `seen`
-            differs between neuropils, as from `Neurons(..., by_roi=True)`.
-        seen: Which fraction of the synapses was found: a number, or one for each neuropil. Also the
-            table that neuPrint has. A synapse is only found if the neurons at both of its ends
-            were, so the fractions for pre- and postsynapses are multiplied then. Connections in
-            other neuropils get the average.
+        edges: Connections with the columns `pre`, `post` and `weight`. `roi` is also required if `seen`
+            differs between neuropils. Use `Neurons(..., by_roi=True)` to get it.
+        seen: The fraction of synapses that were found (completeness): one number, one number per neuropil,
+            or the completeness table from neuPrint. For the table, the fractions of pre- and postsynapses
+            are multiplied, because a connection requires both neurons. Neuropils without a value get the
+            average.
 
     Returns:
         A table with `pre`, `post` and `weight`, summed over neuropils. The weights have decimals.
@@ -47,7 +48,7 @@ def upscale(edges: pd.DataFrame, seen: Completeness) -> pd.DataFrame:
 def thin(
     edges: pd.DataFrame, *, seen: Completeness = 1.0, target: Completeness, n: int | None = None, seed: int | None = 0
 ) -> pd.DataFrame:
-    """Leave out synapses at random, as if this data had been less complete.
+    """Randomly remove synapses to simulate a less complete reconstruction.
 
     ```python
     male, female = (ds.client.fetch_roi_completeness() for ds in (co.MaleCNS(), co.FlyWire()))
@@ -59,22 +60,22 @@ def thin(
     Args:
         edges: Connections with the columns `pre`, `post` and `weight`, and `roi` if completeness
             differs between neuropils.
-        seen: Which fraction of the synapses was found in this data. See `upscale`.
-        target: Which fraction is to be left. Neuropils that have less already stay as
-            they are. Those that are not named get the average, so give those that the other dataset
-            does not have a 0.
-        n: How many times to draw. A single time if left out.
-        seed: For the random numbers. The same seed gives the same result.
+        seen: The completeness of this data. See `upscale`.
+        target: The completeness to simulate. Neuropils that are already less complete are not changed.
+            Neuropils without a value get the average. Set neuropils that are missing from the other dataset
+            to 0.
+        n: The number of simulations. By default, a single one.
+        seed: Seed for the random number generator.
 
     Returns:
-        As for `sample`.
+        The same as `sample`.
     """
     left = _per_edge(edges, target, target=True) / _per_edge(edges, seen)
     if (more := left > 1 + 1e-9).any():
         share = edges.weight.to_numpy()[more].sum() / edges.weight.sum()
         warnings.warn(
-            f"{share:.0%} of the synapses are in neuropils that are less complete than the target already. "
-            "They stay as they are.",
+            f"{share:.0%} of the synapses are in neuropils that are already less complete than the target. "
+            "These are not changed.",
             stacklevel=2,
         )
     left = np.minimum(left, 1)
@@ -90,30 +91,30 @@ def sample(
     n: int | None = None,
     seed: int | None = 0,
 ) -> pd.DataFrame:
-    """Draw what another reconstruction of the same brain could look like.
+    """Simulate a second reconstruction of the same brain.
 
-    First, this draws how many synapses were missed, given those that were seen, and then which of
-    all of these would be found. So it varies more than this data does from the truth: use it for the
-    range to expect, and `thin` to get data that is less complete.
+    This first draws the number of missed synapses based on the observed ones, and then draws which of all
+    synapses are found. The result includes the uncertainty of both reconstructions. Use it to estimate the
+    expected range of synapse counts, and use `thin` to create less complete data.
 
-    Connections that were missed altogether stay unknown. Those with only a few synapses come out
-    somewhat too strong, as many of them were seen by luck.
+    Connections without any observed synapse remain missing. The strength of connections with only a few
+    synapses is overestimated.
 
     Args:
         edges: Connections with the columns `pre`, `post` and `weight`, and `roi` if completeness
-            differs between neuropils. If only connections between types matter, add them up with
-            `cocoa.label_edges` first. That is much faster, and just as exact.
-        seen: Which fraction of the synapses was found in this data. See `upscale`.
-        target: Which fraction is found in the other reconstruction. See `thin`. Multiply it with the fraction of
-            synapses that a detector finds, if that differs, too.
-        false: Synapses to add that do not exist, as a fraction of those that are found. They are added
-            to connections in proportion to their strength.
-        n: How many times to draw. A single time if left out.
-        seed: For the random numbers. The same seed gives the same result.
+            differs between neuropils. For connections between types, sum them up with `cocoa.label_edges`
+            first. This is much faster and gives the same result.
+        seen: The completeness of this data. See `upscale`.
+        target: The completeness of the second reconstruction. See `thin`. Multiply it by the recall of the
+            synapse detection if this also differs.
+        false: The number of false positive synapses to add, as a fraction of the synapses that are found.
+            They are added in proportion to the strength of each connection.
+        n: The number of simulations. By default, a single one.
+        seed: Seed for the random number generator.
 
     Returns:
-        A table like `edges`, without neuropils. With `n`, one column of synapses for each draw
-        instead, and `pre` and `post` as the index.
+        A table like `edges`, summed over neuropils. If `n` is given, a table with one column per
+        simulation, and `pre` and `post` as the index.
     """
     if not 0 <= false < 1:
         raise ValueError(f"`false` must be a fraction from 0 to 1, not {false}.")

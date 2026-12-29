@@ -110,14 +110,14 @@ def rows_of(nb: Neighbors, rows: np.ndarray) -> Neighbors:
 
 
 def two_hop(neurons: Neurons, keep: int = 200) -> Features:
-    """Describe neurons by whom they reach, or are reached by, over one neuron in between.
+    """Describe neurons by their indirect partners, via one intermediate neuron.
 
-    Strengths are the product of the numbers of synapses, summed over all ways. Only ways through
-    neurons in `neurons` are known, so use this for whole datasets.
+    The strength is the product of both synapse counts, summed over all intermediate neurons. Only neurons
+    in `neurons` can be intermediates, so use this for whole datasets.
 
     Args:
         neurons: Neurons of one dataset.
-        keep: How many of the strongest partners of each neuron to keep per direction.
+        keep: The number of partners to keep per neuron and direction, strongest first.
     """
     ids = pd.Index(neurons.ids)
     some = [np.unique(part[["pre", "post"]]) for part in slices(neurons.edges)]

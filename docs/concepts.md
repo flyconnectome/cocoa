@@ -2,34 +2,37 @@
 
 ## Labels
 
-A label is anything that neurons are called: a type, a name from another dataset, or the number of
-a group that has no name yet. A neuron can have several. In the male CNS, for example:
+A label is any name given to a neuron: its cell type, the matching type in another dataset, or the number of a group of
+neurons that has no type yet. A neuron can have several labels. An example from the male CNS:
 
 | dataset | id | label | source | vocabulary | own |
 |---|---|---|---|---|---|
 | malecns | 10001 | DNp01 | type | malecns | True |
 | malecns | 10001 | Giant Fiber | hemibrainType | hemibrain | False |
 
-`source` is the column of the annotations, `vocabulary` says whose name it is, and `own` whether it is
-the name in the dataset itself. The male
-CNS also has groups, which approximate types within the dataset and are usually finer than these.
-They get labels such as "mcns_group_10063", without a vocabulary. `Neurons.labels`
-is this table for *all* neurons of the dataset, because partners need labels, too.
+- `source` is the annotation field that the label comes from.
+- `vocabulary` is the dataset that defined the name.
+- `own` is True for names defined by the neuron's own dataset.
 
-Which columns are labels depends on the dataset. cocoa has a [`Recipe`][cocoa.Recipe] for the most
-common [datasets](datasets.md). For others, or to change it, say so:
+The male CNS also has groups. They approximate cell types within the dataset, and are usually finer. Their labels look
+like "mcns_group_10063" and have no vocabulary.
+
+`Neurons.labels` contains the labels of *all* neurons in the dataset, because partners need labels as well.
+
+cocoa has a [`Recipe`][cocoa.Recipe] for the most common [datasets](datasets.md), which defines the annotation fields
+that are used as labels. For other datasets, or to change the default:
 
 ```python
-cc.Neurons(ds, labels="type")                         # one column of the annotations
-cc.Neurons(ds, labels=["cell_type", "synonym"])       # several, most specific first
-cc.Neurons(ds, labels={123: "MBON01", 456: "MBON02"}) # by neuron
-cc.Neurons(ds, labels=table)                          # columns: id, label
+cc.Neurons(ds, labels="type")                         # one field of the annotations
+cc.Neurons(ds, labels=["cell_type", "synonym"])       # several fields, most specific first
+cc.Neurons(ds, labels={123: "MBON01", 456: "MBON02"}) # one label per neuron
+cc.Neurons(ds, labels=table)                          # a table with the columns id and label
 ```
 
 ## Finding shared labels
 
-Two datasets rarely use the same names for everything. cocoa connects neurons with their labels,
-and compound labels such as "PS008,PS009" with their parts:
+Datasets often use different names for the same cell type. cocoa builds a graph in which neurons are connected to
+their labels. Compound labels such as "PS008,PS009" are connected to their parts:
 
 ```
 hemibrain 1  ──  PS008  ──┐
@@ -37,34 +40,35 @@ hemibrain 1  ──  PS008  ──┐
 hemibrain 2  ──  PS009  ──┘
 ```
 
-[How labels are aligned](aligning.md) shows this step by step, with examples that you can change.
+[How labels are aligned](aligning.md) shows the method step by step.
 
-Neurons that are connected this way belong together, here all three. They are then split into groups
-that are as small as possible, as long as each has neurons of all datasets and their proportions
-stay similar. So if both datasets tell PS008 from PS009, these stay apart.
+All neurons in a connected component belong together. In this example, these are all three neurons. Each component is
+then split into the smallest groups that contain neurons from all datasets in similar proportions. If both datasets
+distinguish PS008 and PS009, the two types are therefore kept apart.
 
-Leave out labels that are much broader than a type, such as classes. They tie many types together,
-which takes long to separate again.
+Exclude labels that are much broader than a cell type, such as cell classes. They connect many types to one large
+component, which is slow to split.
 
-A single mistake can have the same effect. If one of 1,400 neurons of type KCg-m is called KCab in
-another dataset, all of both types are connected. A name from another dataset is therefore ignored if
-it is rare for a type *and* that type is rare among all neurons with this name. If the name clearly
-belongs to another type, the second is enough, unless several neurons of this type agree on it. "Rare"
-is less than 5%, or `min_share`. This matters most for datasets that are still being annotated, such
-as BANC. If a shared label still combines more than 20 types of a dataset, you get a warning.
+Annotation errors can have the same effect. If a single one of 1,400 KCg-m neurons is labelled KCab in another dataset,
+all KCg-m and KCab neurons are connected. cocoa therefore ignores a label from another dataset if fewer than 5%
+(`min_share`) of the neurons with this label have the neuron's type, and the label is also rare within that type: fewer
+than 5% of its neurons have it or, if the label mostly belongs to a different type, only a single neuron or
+fewer than half of them.
 
-Neurons that are left without a counterpart have no shared label. They can still be compared, by
-their partners, but do not count as partners themselves.
+This is most important for datasets that are still being annotated, such as BANC. You get a warning if a shared label
+combines more than 20 types of one dataset.
 
-The result is in `p.mapping`. To see why neurons were matched, look at everything that is
-connected with a label:
+Neurons without a match in the other datasets have no shared label. They can still be compared by their partners, but
+are not used as partners themselves.
+
+`p.mapping` contains the result. To see why neurons were matched, extract the part of the graph around a label:
 
 ```python
 mapper = cc.GraphMapper()
 G = mapper.graph(pd.concat([hb.labels, mcns.labels]), around="PS008")    # a networkx graph
 ```
 
-To change it, in order of effort:
+To change the result, adjust the mapper or provide your own mapping:
 
 ```python
 mapper = cc.GraphMapper(synonyms={"Giant Fiber": "DNp01"}, exclude=["KC"])
@@ -73,70 +77,70 @@ p = cc.align(hb, mcns, mapper=mapper)
 p = cc.align(hb, mcns, mapper=my_mapping)     # a table with dataset, id and label
 ```
 
-With `strict=True`, only labels of the same vocabulary match. That avoids mistakes when different
-datasets use the same name for different neurons, but finds fewer matches.
+`strict=True` only matches labels of the same vocabulary. This avoids errors if two datasets use the same name for
+different types, but results in fewer matches.
 
-When several ways to split a group are equally good, the choice is arbitrary, but always the same.
+If a component can be split in several equally good ways, cocoa picks one of them. The result is reproducible.
 
-With a single dataset, there is nothing to match, and each neuron gets its most specific label from
-the dataset itself. Names in other datasets and groups are only used for neurons without a type. To compare neurons by these finer groups instead:
+A single dataset does not need matching. Each neuron gets its most specific label from the dataset itself. Names from
+other datasets and groups are only used for neurons without a type. To use groups instead of types:
 
 ```python
 p = cc.align(mcns, mapper=cc.GraphMapper(prefer_groups=True))
 ```
 
-The mapping can be used again, which saves the few seconds that it takes:
-`cc.align(..., mapper=p.mapping)`.
+A mapping can be reused with `cc.align(..., mapper=p.mapping)`. This saves a few seconds.
 
 ## Groups
 
-By default, neurons are grouped by dataset. `split_by="side"` also separates left from right, so
-that the two sides of a brain can be compared, too. This does not change labels or features.
-Neurons on the midline are then a group of their own, usually a very small one. As clusters should have neurons of
-all groups, that can keep them from being split. Leave these neurons out first:
-`p = p.subset("side != 'center'")`.
+By default, each dataset is one group. `split_by="side"` splits each dataset by hemisphere, which effectively gives you
+two replicates for most datasets. Labels and features are not affected.
 
-Groups matter for two things:
+Groups are used in two steps:
 
-- **Neighbours** are looked for in every group. Datasets differ in how completely neurons were
-  reconstructed, so otherwise all neighbours of a neuron could be from its own dataset.
-- **Clusters** should have neurons of all groups.
+- **Nearest neighbours** are found in each group separately. Datasets differ in their completeness, so without groups
+  the nearest neighbours of a neuron could all come from its own dataset.
+- **Clusters** should contain neurons from all groups.
+
+Two things to consider when splitting by side:
+
+- Midline neurons form a separate and usually very small group. This can prevent clusters from being split. Remove
+  midline neurons before clustering: `p = p.subset("side != 'center'")`.
+- The left hemisphere is mostly missing from the hemibrain. Use only its right side:
+  `cc.Neurons(ds, ds.ids("/FC1.*", side="right"))`.
 
 ## Clusters
 
-A cell type should occur in every dataset, and about as often as expected. `cluster` starts at the
-top of the dendrogram and splits it as long as both halves are balanced:
+A cell type should occur in every dataset, with a similar number of neurons. `cluster` starts at the top of the
+dendrogram and splits it as long as both halves are balanced:
 
-| `balance` | Accepts clusters with |
+| `balance` | Requirement |
 |---|---|
-| `"proportional"`, the default | about the same share of each group as among all neurons. If FlyWire has twice as many neurons as hemibrain, a good cluster has, too |
-| `"equal"` | about as many neurons of each group |
+| `"proportional"` (default) | Each group has about the same share of the cluster as of all neurons. For example, if FlyWire has twice as many neurons as hemibrain, it should also have about twice as many in each cluster. |
+| `"equal"` | Each group has about the same number of neurons. |
 
-`cc.EqualBalance` and `cc.ProportionalBalance` have limits that can be changed, and
-your own function works, too.
+Use `cc.EqualBalance` and `cc.ProportionalBalance` to change the limits, or provide your own function.
 
-An unbalanced split ends the search in that part of the dendrogram. If a type exists in one dataset
-only, this can keep many types together, and you get a warning. `max_height` then says above which
-height to split in any case. Neurons that are not linked through any neighbours are never in the
-same cluster.
+Splitting stops at the first unbalanced split in each branch of the dendrogram. Types that only exist in one dataset can
+therefore prevent the types around them from being separated. cocoa warns you if this happens. `max_height` forces all
+splits above a given height. Neurons without a link through nearest neighbours are always in different clusters.
 
-To cut without looking at groups, for example with a single dataset, use `n=` for a number of
-clusters or `height=`.
+To cut the dendrogram without using groups, for example with a single dataset, set the number of clusters (`n=`) or a
+height (`height=`).
 
 ## Dendrograms without all distances
 
-The distances between 100,000 neurons need 40 GB. cocoa only joins neurons and clusters that are
-linked by neighbours, where the heights are exact, and never needs the rest. In our tests, ten
-neighbours per group gave clusters that agree with known types as well as those from all distances.
+A matrix of all distances between 100,000 neurons requires 40 GB. cocoa only calculates distances between clusters that
+are linked by nearest neighbours. These heights are exact. In our tests with ten neighbours per group, the resulting
+clusters agreed with known cell types as well as clusters based on all distances.
 
-For small projects, `p.distances()` gives the full matrix for use with SciPy.
+For small projects, `p.distances()` returns the full matrix for use with SciPy.
 
 ## Connections
 
-`Neurons(edges=...)` accepts a table or a file in Feather, Parquet or CSV format. Common names of
-columns are recognised, such as `pre_root_id` or `bodyId_pre`. Rows for each neuropil are summed.
-Connections of a neuron with itself are left out, as these are nearly always mistakes in the
-reconstruction.
+`Neurons(edges=...)` accepts a table or a file in Feather, Parquet or CSV format. Common column names such as
+`pre_root_id` or `bodyId_pre` are recognised. Rows for different neuropils are summed. Connections of a neuron with
+itself are removed, because they are almost always reconstruction errors.
 
-`rois=` only counts synapses in some neuropils. This is the way to compare neurons that are cut off
-in one of the datasets.
+`rois=` restricts the comparison to synapses in the given neuropils. Use this for neurons that are truncated in one of
+the datasets.

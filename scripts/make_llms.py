@@ -21,8 +21,9 @@ ROOT = Path(__file__).parent.parent
 PAGES = {
     "index.md": "Installation, a first example, large datasets, and your own data.",
     "concepts.md": "How labels are matched between datasets, and how clusters are chosen.",
-    "comparing.md": "Which connections between types differ between two brains, and what completeness explains.",
+    "comparing.md": "How to find connections that differ between two brains, and how to simulate completeness.",
     "datasets.md": "What cocoa knows about each dataset, how to change it, and which have a file with all connections.",
+    "notebooks.md": "Links to notebooks with complete analyses and their results.",
     "recipes.md": "The whole interface in short examples. Read this one first.",
     "reference.md": "All functions and classes with their arguments.",
 }
@@ -30,7 +31,6 @@ OPTIONAL = {
     "builder.md": "For people: choose datasets and results in the browser, and get the code.",
     "aligning.md": "For people: an interactive illustration of how labels are matched.",
     "migration.md": "What to use instead of the functions of version 0.3.",
-    "PLAN.md": "How the library is developed, and what was learned. Not needed to use it.",
 }
 
 INTRO = """\
@@ -55,8 +55,10 @@ What to know before writing code:
 - Results are in `Project`. Its steps change the project and return it, so they can be chained. Missing ones are made
   with default settings. `subset` returns a new project without results.
 - `cluster()` needs at least two groups (datasets, or sides). With one, use `cluster(n=...)` or `cluster(height=...)`.
-- With `split_by="side"`, neurons on the midline are a group of their own, which can keep `cluster()` from splitting
-  anything. Leave them out first: `p = p.subset("side != 'center'")`.
+- With `split_by="side"`, midline neurons form a separate group, which can prevent `cluster()` from
+  splitting. Remove them first: `p = p.subset("side != 'center'")`.
+- For hemibrain, use only the right side unless the user asks for both, because the left hemisphere is
+  mostly missing: `cc.Neurons(ds, ds.ids("/FC1.*", side="right"))`.
 - `save` refuses a folder that has a project already, unless you pass `overwrite=True`.
 - `Project.distances()` is for up to 10,000 neurons. Nothing else needs all distances.
 
@@ -64,11 +66,11 @@ What to know before writing code:
 import cocoa as cc
 import connecto as co
 
-hb = cc.Neurons(co.Hemibrain(), "/FC1.*")
+fw = cc.Neurons(co.FlyWire(), "/FC1.*")
 mcns = cc.Neurons(co.MaleCNS(), "/FC1.*")
-p = cc.align(hb, mcns, split_by="side")    # finds labels that both share, and counts synapses with them
-p = p.subset("side != 'center'")          # without neurons on the midline
-p.embed().cluster()                        # a map, and clusters with neurons of all groups
+p = cc.align(fw, mcns, split_by="side")    # finds shared labels, and counts each neuron's synapses with them
+p = p.subset("side != 'center'")           # remove midline neurons
+p.embed().cluster()                        # UMAP embedding, and clusters with neurons from all groups
 p.table()                                  # pandas, one row per neuron
 p.save("folder")                           # or p.show() in a notebook: it opens the browser while Python runs
 ```
@@ -122,7 +124,6 @@ def main(site: Path):
     (site / "llms.txt").write_text(
         f"{intro}\n## Documentation\n\n{links(PAGES)}\n"
         f"- [Everything in one file]({url}llms-full.txt): All of the pages above.\n"
-        "- [Notebooks](https://github.com/flyconnectome/cocoa/tree/main/examples): Longer examples with results.\n"
         f"\n## Optional\n\n{links(OPTIONAL)}\n"
     )
     everything = [texts[file] for _, file in pages() if file in PAGES]
