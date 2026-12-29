@@ -180,11 +180,11 @@ function splitUp(G) {
 function nameOf(G) {
   const all = [...G.nodes.values()].filter(n => !n.dataset).map(n => n.name)
   const commas = x => x.split(",").length
-  const next = neighborsOf(G), sum = (list, f) => list.reduce((total, x) => total + f(x), 0)
-  const having = x => sum(next.get(x), n => G.nodes.get(n).size ?? 0)
-  // Neurons with a compound label also count for its parts
-  const inCompounds = x => sum(next.get(x).filter(c => !G.nodes.get(c).dataset && commas(c) > commas(x)), having)
-  const neurons = new Map(all.map(x => [x, having(x) + inCompounds(x)]))
+  const next = neighborsOf(G), isLabel = n => !G.nodes.get(n).dataset
+  // Neurons with a compound label also have its parts
+  const having = x => new Set([x, ...next.get(x).filter(c => isLabel(c) && commas(c) > commas(x))]
+    .flatMap(c => next.get(c).filter(n => !isLabel(n))))
+  const neurons = new Map(all.map(x => [x, [...having(x)].reduce((sum, n) => sum + G.nodes.get(n).size, 0)]))
   const labels = all.filter(x => !neurons.get(x) || neurons.get(x) >= 0.1 * Math.max(...neurons.values()))
   return labels.sort((a, b) => commas(a) - commas(b) || byName(a, b))[0]
 }

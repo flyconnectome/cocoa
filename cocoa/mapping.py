@@ -275,12 +275,12 @@ class GraphMapper:
             known = {x for x in labels if x.count(",") and labels.issuperset(split(x) or [None])}
             return "; ".join(sorted(labels - known))
         # Not after a label that hardly any of the neurons have. Nobody has those that are only in `synonyms`
-        having = {x: sum(G.nodes[n].get("size", 0) for n in G[x]) for x in labels}
-        neurons = {
-            # Neurons with a compound label also count for its parts
-            x: n + sum(having[c] for c, d in G[x].items() if c in having and d["weight"] and c.count(",") > x.count(","))
-            for x, n in having.items()
-        }
+        having = {x: set(G[x]) - labels for x in labels}
+        neurons = {}
+        for x in labels:
+            # Neurons with a compound label also have its parts
+            compounds = [c for c, d in G[x].items() if c in labels and d["weight"] and c.count(",") > x.count(",")]
+            neurons[x] = sum(G.nodes[n]["size"] for n in having[x].union(*(having[c] for c in compounds)))
         common = MINORITY * max(neurons.values())
         labels = {x for x, n in neurons.items() if n >= common or not n}
         return min(labels, key=lambda x: (x.count(","), x))

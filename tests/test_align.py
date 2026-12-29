@@ -304,6 +304,11 @@ def test_names_of_neurons_with_compound_labels():
     parts = [f"P{i:02}" for i in range(12)]
     table = labels(x={i: ",".join(parts) for i in range(12)}, y=dict(enumerate(parts)))
     assert set(mapped(table).values()) == {"P00"}
+    # Also if they have both. 6 of 46 neurons are called C, and it would be too few of 66
+    x = dict.fromkeys(range(20), ["Q", "Q,R"]) | dict.fromkeys(range(20, 25), ["C", "Q"])
+    y = dict.fromkeys(range(15), "Q") | dict.fromkeys(range(15, 20), "Q,R") | {20: ["C", "Q"]}
+    table = labels(x=x, y=y)
+    assert set(mapped(table).values()) == {"C"}
 
 
 def test_own_types_do_not_depend_on_the_name_of_the_dataset():
