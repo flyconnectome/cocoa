@@ -24,10 +24,12 @@ function misfits(rows, minShare) {
     const n = count(r => sameName(r) && r.type === row.type)
     const ofType = count(r => r.dataset === row.dataset && r.type === row.type)
     const ofName = count(sameName)
-    const types = [...new Set(rows.filter(sameName).map(r => r.type))]
-    const most = Math.max(...types.map(t => count(r => sameName(r) && r.type === t)))
-    const elsewhere = most > ofName / 2 && (n < 2 || n < ofType / 2)
-    return n < minShare * ofName && (n < minShare * ofType || elsewhere)
+    // Neurons of the types that the name is common for
+    const types = [...new Set(rows.filter(sameName).map(r => r.type))].map(t => count(r => sameName(r) && r.type === t))
+    const main = types.filter(x => x >= 0.05 * ofName).reduce((sum, x) => sum + x, 0)
+    const elsewhere = (Math.max(...types) > ofName / 2 && n < 2) || (main > ofName / 2 && n < ofType / 2)
+    const same = `${row.type}_`.startsWith(`${row.other}_`) // "FB4P" is right for "FB4P_a"
+    return n < minShare * ofName && (n < minShare * ofType || elsewhere) && !same
   })
 }
 
@@ -174,10 +176,16 @@ function splitUp(G) {
   return halves.flatMap(half => splitUp(part(G, half)))
 }
 
-/** The simplest of the labels. */
+/** The simplest of the labels, without those that hardly any of the neurons have. */
 function nameOf(G) {
-  const labels = [...G.nodes.values()].filter(n => !n.dataset).map(n => n.name)
+  const all = [...G.nodes.values()].filter(n => !n.dataset).map(n => n.name)
   const commas = x => x.split(",").length
+  const next = neighborsOf(G), isLabel = n => !G.nodes.get(n).dataset
+  // Neurons with a compound label also have its parts
+  const having = x => new Set([x, ...next.get(x).filter(c => isLabel(c) && commas(c) > commas(x))]
+    .flatMap(c => next.get(c).filter(n => !isLabel(n))))
+  const neurons = new Map(all.map(x => [x, [...having(x)].reduce((sum, n) => sum + G.nodes.get(n).size, 0)]))
+  const labels = all.filter(x => !neurons.get(x) || neurons.get(x) >= 0.1 * Math.max(...neurons.values()))
   return labels.sort((a, b) => commas(a) - commas(b) || byName(a, b))[0]
 }
 

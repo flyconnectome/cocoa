@@ -90,11 +90,11 @@ def foreign(table, column="column1"):
     return table.assign(vocabulary=table.vocabulary.where(~other, "z"), own=~other)
 
 
-def ignored(table):
+def ignored(table, **settings):
     """The labels that do not fit the type of a neuron, such as `["a1 T1"]`."""
     def names(x):
         return x.dataset + x.id.astype(str) + " " + x.label
-    mapper = GraphMapper()
+    mapper = GraphMapper(**settings)
     return sorted(set(names(table)) - set(names(mapper._fitting(mapper._prepare(table)))))
 
 
@@ -256,6 +256,59 @@ def test_names_that_do_not_fit_the_type_are_ignored():
     clean = mapped(table[(table.id != 0) | (table.label != "B")])
     assert mapped(table) == clean == mapped(table.sample(frac=1, random_state=0))
     assert ignored(table) == ["x0 B"]
+
+
+def test_a_wrong_name_that_belongs_to_several_types():
+    """As in BANC: 40 neurons called R7p are of type R7, 30 of type R8, and one is an AVLP059."""
+    x = {i: ["R7" if i < 40 else "R8", "R7p"] for i in range(70)} | {i: ["AVLP059", "AVLP059"] for i in range(70, 75)}
+    x[70] = ["AVLP059", "R7p"]
+    x |= {i: [f"Other{i}", "R7p"] for i in range(75, 84)}  # so that neither R7 nor R8 has more than half
+    y = {i: "R7p" for i in range(40)} | {i: "AVLP059" for i in range(40, 44)}
+    table = foreign(labels(x=x, y=y))
+    # The others can be right, as nothing contradicts them
+    assert ignored(table) == ["x70 R7p"]
+    found = mapped(table)
+    assert found["x71"] == found["y40"] == "AVLP059" != found["x0"]
+
+
+def test_a_name_for_many_small_types_is_kept():
+    """A coarse name is common for none of them, but right for all."""
+    names = {i: [f"T{i // 2}", "coarse"] for i in range(60)}
+    assert ignored(foreign(labels(x=names, y={i: "coarse" for i in range(60)}))) == []
+    # Also for a type with a single neuron, if others have many
+    names = {i: ["IN03_a" if i < 30 else "IN03_b", "IN03"] for i in range(60)} | {60: ["IN03_g", "IN03"], 61: ["IN03", "IN03"]}
+    table = foreign(labels(x=names, y={i: "IN03" for i in range(60)}))
+    assert ignored(table) == [] and mapped(table)["x60"] == "IN03"
+
+
+def test_a_higher_share_ignores_more():
+    rng = np.random.default_rng(0)
+    types = rng.choice([f"T{i}" for i in range(12)], 600, p=[0.3, 0.2, 0.1, *[0.4 / 9] * 9])
+    names = [t if rng.random() < 0.7 else rng.choice(["T0", "T1", "T2"]) for t in types]
+    table = foreign(labels(x={i: [t, n] for i, (t, n) in enumerate(zip(types, names))}, y=dict(enumerate(types))))
+    found = [set(ignored(table, min_share=s)) for s in (0.02, 0.05, 0.1, 0.2, 0.4)]
+    assert all(a <= b for a, b in zip(found, found[1:])) and len(found[0]) < len(found[-1])
+
+
+def test_neurons_are_not_named_after_an_exception():
+    both = ["R7", "AVLP059"]  # in other proportions than R7, so that these are not split off
+    table = labels(x={i: "R7" for i in range(40)} | {40: both}, y={i: "R7" for i in range(40)} | dict.fromkeys(range(40, 43), both))
+    assert set(mapped(table).values()) == {"R7"}
+    # But after the simplest one otherwise, also if others are more common
+    table = labels(x={i: "FB4P" for i in range(5)}, y={i: ["FB4P", "FB4P_a" if i < 2 else "FB4P_b"] for i in range(9)})
+    assert set(mapped(table).values()) == {"FB4P"}
+
+
+def test_names_of_neurons_with_compound_labels():
+    """Neurons with a compound label count once for each of its parts, however many these are."""
+    parts = [f"P{i:02}" for i in range(12)]
+    table = labels(x={i: ",".join(parts) for i in range(12)}, y=dict(enumerate(parts)))
+    assert set(mapped(table).values()) == {"P00"}
+    # Also if they have both. 6 of 46 neurons are called CB1, and it would be too few of 66
+    x = dict.fromkeys(range(20), ["PS8", "PS8,PS9"]) | dict.fromkeys(range(20, 25), ["CB1", "PS8"])
+    y = dict.fromkeys(range(15), "PS8") | dict.fromkeys(range(15, 20), "PS8,PS9") | {20: ["CB1", "PS8"]}
+    table = labels(x=x, y=y)
+    assert set(mapped(table).values()) == {"CB1"}
 
 
 def test_own_types_do_not_depend_on_the_name_of_the_dataset():

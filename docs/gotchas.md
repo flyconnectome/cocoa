@@ -28,9 +28,13 @@ p.cluster(max_height=5, column="forced")
 A few wrong or very broad labels can connect many unrelated types. All of these types then get the same shared label.
 Different partners are counted as one type, which makes neurons more similar than they are.
 
-This mostly affects datasets that are still being annotated. For FlyWire and the male CNS, a shared label combines at most 8
-types. For BANC and the male CNS, it is up to 15 types. Without the filter for annotation errors (`min_share=0`), a single
-label combines 60 types and 4,000 neurons.
+A single neuron is enough. For example, one BANC neuron of the type AVLP059 is matched to a photoreceptor (R7p) in the male CNS.
+This connects AVLP059 with about 900 R7 neurons.
+
+By default, cocoa ignores labels that are likely to be errors. With this filter, a shared label combines at most 8 types for
+FlyWire and the male CNS, and 12 types for BANC and the male CNS. Without it (`min_share=0`), a single label for BANC and the male
+CNS combines 60 types and 4,000 neurons. Errors that are not detected mostly affect datasets that are still being
+annotated.
 
 `align` prints the largest shared labels if they combine more than 10 types, and shows a warning above 20. To check
 this yourself, count the types for each shared label:
@@ -48,8 +52,8 @@ start with the neurons that have the label, and their other labels:
 ```python
 import networkx as nx
 
-G = cc.GraphMapper().graph(labels, around="AN07B025")
-near = nx.ego_graph(G, "AN07B025", radius=2)
+G = cc.GraphMapper().graph(labels, around="Tr flexor MN")
+near = nx.ego_graph(G, "Tr flexor MN", radius=2)
 [n for n, d in near.nodes(data=True) if "dataset" not in d]    # labels
 ```
 

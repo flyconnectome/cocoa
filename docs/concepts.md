@@ -50,10 +50,13 @@ Exclude labels that are much broader than a cell type, such as cell classes. The
 component, which is slow to split.
 
 Annotation errors can have the same effect. If a single one of 1,400 KCg-m neurons is labelled KCab in another dataset,
-all KCg-m and KCab neurons are connected. cocoa therefore ignores a label from another dataset if fewer than 5%
-(`min_share`) of the neurons with this label have the neuron's type, and the label is also rare within that type: fewer
-than 5% of its neurons have it or, if the label mostly belongs to a different type, only a single neuron or
-fewer than half of them.
+all KCg-m and KCab neurons are connected. cocoa therefore ignores a label from another dataset if both of these are true:
+
+- Fewer than 5% (`min_share`) of the neurons with this label have the neuron's type.
+- The label does not fit this type: fewer than 5% of its neurons have the label, or fewer than half if the label mostly
+  belongs to other types.
+
+Labels that are the same as the type, with or without its suffix, are always kept: "FB4P" fits the type "FB4P_a".
 
 This is most important for datasets that are still being annotated, such as BANC. You get a warning if a shared label
 combines more than 20 types of one dataset.
@@ -79,6 +82,9 @@ p = cc.align(hb, mcns, mapper=my_mapping)     # a table with dataset, id and lab
 
 `strict=True` only matches labels of the same vocabulary. This avoids errors if two datasets use the same name for
 different types, but results in fewer matches.
+
+A shared label is named after the simplest label of its neurons. Labels that only few of these neurons have are not used as
+names.
 
 If a component can be split in several equally good ways, cocoa picks one of them. The result is reproducible.
 
