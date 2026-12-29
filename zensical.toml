@@ -12,9 +12,15 @@ repo_url = "https://github.com/flyconnectome/cocoa"
 repo_name = "flyconnectome/cocoa"
 edit_uri = "edit/main/docs/"
 
+# The interactive tools
+extra_css = ["_static/widgets.css"]
+extra_javascript = ["_static/align.js", "_static/builder.js", "_static/widgets.js"]
+
 nav = [
   { "Getting started" = "index.md" },
+  { "Code builder" = "builder.md" },
   { "Concepts" = "concepts.md" },
+  { "How labels are aligned" = "aligning.md" },
   { "Comparing connections" = "comparing.md" },
   { "Datasets" = "datasets.md" },
   { "Examples" = "recipes.md" },

@@ -1,4 +1,8 @@
-"""Compare neurons between connectomes. See https://flyconnectome.github.io/cocoa/."""
+"""Compare neurons between connectomes. See https://flyconnectome.github.io/cocoa/.
+
+Coding agents: https://flyconnectome.github.io/cocoa/llms.txt says how to use this in short, and links to
+the documentation as Markdown.
+"""
 
 from . import noise
 from .__version__ import __version__

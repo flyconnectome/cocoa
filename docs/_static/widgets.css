@@ -1,0 +1,68 @@
+/* The interactive tools. Colours are those of the page, so that they fit the light and the dark mode. */
+
+cocoa-align, cocoa-builder {
+  --blue: #2a78d6; --orange: #c2570c; --line: var(--md-default-fg-color--lighter);
+  display: block; margin: 1em 0; font-size: .7rem;
+}
+[data-md-color-scheme="slate"] :is(cocoa-align, cocoa-builder) { --blue: #5b9bea; --orange: #ea8a4a; }
+
+:is(cocoa-align, cocoa-builder) :is(button, select, input:not([type="checkbox"], [type="radio"], [type="range"])) {
+  appearance: auto; font: inherit; color: var(--md-default-fg-color); background: var(--md-default-bg-color);
+  border: 1px solid var(--line); border-radius: .2rem; padding: .25rem .4rem; max-width: 100%;
+}
+:is(cocoa-align, cocoa-builder) select { color-scheme: light; }
+[data-md-color-scheme="slate"] :is(cocoa-align, cocoa-builder) select { color-scheme: dark; }
+:is(cocoa-align, cocoa-builder) button { cursor: pointer; }
+:is(cocoa-align, cocoa-builder) button:hover { border-color: var(--blue); }
+:is(cocoa-align, cocoa-builder) :focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+.cocoa-row { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; }
+.cocoa-row input[type="range"] { vertical-align: middle; width: 6rem; }
+.cocoa-steps { display: flex; flex-wrap: wrap; gap: .3rem; margin: .8rem 0; }
+.md-typeset .cocoa-steps button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+[data-md-color-scheme="slate"] .cocoa-steps button[aria-pressed="true"] { color: #111; }
+.cocoa-text { min-height: 4.8em; max-width: 34rem; }
+
+.cocoa-picture { overflow-x: auto; }
+.cocoa-picture svg { width: 100%; min-width: 15rem; max-width: 32rem; height: auto; display: block; }
+.cocoa-picture text { font-size: 12px; text-anchor: middle; dominant-baseline: central; fill: var(--md-default-fg-color); }
+.cocoa-picture .cocoa-title { font-weight: bold; }
+.cocoa-picture line { stroke: var(--md-default-fg-color--light); stroke-width: 1.5; }
+.cocoa-picture line.cocoa-ignored { stroke: #d03b3b; stroke-width: 2.5; stroke-dasharray: 5 4; }
+.cocoa-picture :is(line, circle, text) { transition: opacity .2s; }
+.cocoa-picture line.cocoa-faded, .cocoa-faded :is(circle, text) { opacity: .25; }
+.cocoa-faded rect { stroke: var(--line); }
+.cocoa-neurons circle { fill: var(--blue); }
+.cocoa-malecns circle { fill: var(--orange); }
+.cocoa-picture .cocoa-neurons text { fill: #fff; font-weight: bold; }
+[data-md-color-scheme="slate"] .cocoa-picture .cocoa-neurons text { fill: #111; }
+.cocoa-label rect { fill: var(--md-default-bg-color); stroke: var(--md-default-fg-color--light); }
+.cocoa-named rect { stroke: var(--md-default-fg-color); stroke-width: 2.5; }
+.cocoa-named text { font-weight: bold; }
+.cocoa-box rect { fill: var(--box); fill-opacity: .14; stroke: var(--box); stroke-opacity: .7; }
+.cocoa-box0 { --box: #1baf7a; } .cocoa-box1 { --box: #a06cd5; } .cocoa-box2 { --box: #d4a017; }
+.cocoa-box3 { --box: #e0679a; } .cocoa-box4 { --box: #2a9fb8; } .cocoa-box5 { --box: #8a8f98; }
+
+.cocoa-editor { overflow-x: auto; }
+.cocoa-editor td { padding: .15rem .3rem; }
+.cocoa-editor input { width: 9rem; }
+.cocoa-editor input[type="number"] { width: 4rem; }
+
+cocoa-builder fieldset { border: 1px solid var(--line); border-radius: .3rem; margin: 0 0 .8rem; padding: .6rem .8rem; }
+cocoa-builder legend { font-weight: bold; padding: 0 .3rem; }
+.cocoa-dataset { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-bottom: .5rem; }
+.cocoa-dataset strong { min-width: 5.5rem; }
+.cocoa-dataset input { flex: 1 1 7rem; min-width: 0; }
+.cocoa-dataset button { margin-left: auto; }
+.cocoa-tick { display: inline-block; padding: .1rem 0; }
+.cocoa-indent { margin-left: 1.3rem; }
+.cocoa-indent input[type="number"] { width: 4.5rem; }
+.md-typeset .cocoa-hint { margin: .2rem 0 0; color: var(--md-default-fg-color--light); }
+.cocoa-code { border: 1px solid var(--line); border-radius: .3rem; overflow: hidden; }
+.cocoa-bar { display: flex; justify-content: space-between; align-items: center; padding: .3rem .8rem; font-weight: bold; }
+.md-typeset .cocoa-code pre { margin: 0; }
+.cocoa-code pre > :not(code) { display: none; } /* the button of the page, next to ours */
+.md-typeset .cocoa-code code { white-space: pre; overflow-x: auto; display: block; border-radius: 0; }
+.cocoa-comment { color: var(--md-code-hl-comment-color); }
+.cocoa-string { color: var(--md-code-hl-string-color); }
+.cocoa-word { color: var(--md-code-hl-keyword-color); }

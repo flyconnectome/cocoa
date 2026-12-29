@@ -32,7 +32,7 @@ dependencies = [
 
 [project.optional-dependencies]
 flytable = ["connecto[flytable]"] # annotations that are only for members of the projects
-dev = ["pytest>=8.0", "ruff>=0.15"]
+dev = ["matplotlib>=3.8", "pytest>=8.0", "ruff>=0.15"]
 docs = ["zensical>=0.0.50", "mkdocstrings[python]>=1.0.6"]
 
 [project.urls]

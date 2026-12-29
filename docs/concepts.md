@@ -37,6 +37,8 @@ hemibrain 1  ──  PS008  ──┐
 hemibrain 2  ──  PS009  ──┘
 ```
 
+[How labels are aligned](aligning.md) shows this step by step, with examples that you can change.
+
 Neurons that are connected this way belong together, here all three. They are then split into groups
 that are as small as possible, as long as each has neurons of all datasets and their proportions
 stay similar. So if both datasets tell PS008 from PS009, these stay apart.
