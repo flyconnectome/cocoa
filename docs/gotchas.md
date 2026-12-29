@@ -32,7 +32,7 @@ A single neuron is enough. For example, one BANC neuron of the type AVLP059 is m
 This connects AVLP059 with about 900 R7 neurons.
 
 By default, cocoa ignores labels that are likely to be errors. With this filter, a shared label combines at most 8 types for
-FlyWire and the male CNS, and 11 types for BANC and the male CNS. Without it (`min_share=0`), a single label for BANC and the male
+FlyWire and the male CNS, and 12 types for BANC and the male CNS. Without it (`min_share=0`), a single label for BANC and the male
 CNS combines 60 types and 4,000 neurons. Errors that are not detected mostly affect datasets that are still being
 annotated.
 

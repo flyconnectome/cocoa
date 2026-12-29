@@ -26,9 +26,10 @@ function misfits(rows, minShare) {
     const ofName = count(sameName)
     // Neurons of the types that the name is common for
     const types = [...new Set(rows.filter(sameName).map(r => r.type))].map(t => count(r => sameName(r) && r.type === t))
-    const main = types.filter(x => x >= minShare * ofName).reduce((sum, x) => sum + x, 0)
-    const elsewhere = main > ofName / 2 && (n < 2 || n < ofType / 2)
-    return n < minShare * ofName && (n < minShare * ofType || elsewhere)
+    const main = types.filter(x => x >= 0.05 * ofName).reduce((sum, x) => sum + x, 0)
+    const elsewhere = (Math.max(...types) > ofName / 2 && n < 2) || (main > ofName / 2 && n < ofType / 2)
+    const same = `${row.type}_`.startsWith(`${row.other}_`) // "FB4P" is right for "FB4P_a"
+    return n < minShare * ofName && (n < minShare * ofType || elsewhere) && !same
   })
 }
 
@@ -178,9 +179,13 @@ function splitUp(G) {
 /** The simplest of the labels, without those that hardly any of the neurons have. */
 function nameOf(G) {
   const all = [...G.nodes.values()].filter(n => !n.dataset).map(n => n.name)
-  const neurons = new Map(all.map(x => [x, G.edges.filter(e => e.a === x || e.b === x).reduce((sum, e) => sum + e.weight, 0)]))
-  const labels = all.filter(x => neurons.get(x) >= 0.1 * Math.max(...neurons.values()))
   const commas = x => x.split(",").length
+  const next = neighborsOf(G), sum = (list, f) => list.reduce((total, x) => total + f(x), 0)
+  const having = x => sum(next.get(x), n => G.nodes.get(n).size ?? 0)
+  // Neurons with a compound label also count for its parts
+  const inCompounds = x => sum(next.get(x).filter(c => !G.nodes.get(c).dataset && commas(c) > commas(x)), having)
+  const neurons = new Map(all.map(x => [x, having(x) + inCompounds(x)]))
+  const labels = all.filter(x => !neurons.get(x) || neurons.get(x) >= 0.1 * Math.max(...neurons.values()))
   return labels.sort((a, b) => commas(a) - commas(b) || byName(a, b))[0]
 }
 

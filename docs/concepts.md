@@ -53,8 +53,10 @@ Annotation errors can have the same effect. If a single one of 1,400 KCg-m neuro
 all KCg-m and KCab neurons are connected. cocoa therefore ignores a label from another dataset if both of these are true:
 
 - Fewer than 5% (`min_share`) of the neurons with this label have the neuron's type.
-- The label is also rare within that type: fewer than 5% of its neurons have it. If most neurons with the label have other
-  types that are common for it, the label is also ignored if only a single neuron or fewer than half of the type have it.
+- The label does not fit this type: fewer than 5% of its neurons have the label, or fewer than half if the label mostly
+  belongs to other types.
+
+Labels that are the same as the type, with or without its suffix, are always kept: "FB4P" fits the type "FB4P_a".
 
 This is most important for datasets that are still being annotated, such as BANC. You get a warning if a shared label
 combines more than 20 types of one dataset.
