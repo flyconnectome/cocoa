@@ -29,11 +29,13 @@ cocoa-align, cocoa-builder {
 .cocoa-picture svg { width: 100%; min-width: 15rem; max-width: 32rem; height: auto; display: block; }
 .cocoa-picture text { font-size: 12px; text-anchor: middle; dominant-baseline: central; fill: var(--md-default-fg-color); }
 .cocoa-picture .cocoa-title { font-weight: bold; }
-.cocoa-picture .cocoa-label .cocoa-field { font-size: 9.5px; font-weight: normal; fill: var(--md-default-fg-color--light); }
+.cocoa-picture .cocoa-field {
+  font-size: 9.5px; fill: var(--md-default-fg-color--light);
+}
 .cocoa-picture line { stroke: var(--md-default-fg-color--light); stroke-width: 1.5; }
 .cocoa-picture line.cocoa-ignored { stroke: #d03b3b; stroke-width: 2.5; stroke-dasharray: 5 4; }
 .cocoa-picture :is(line, circle, text) { transition: opacity .2s; }
-.cocoa-picture line.cocoa-faded, .cocoa-faded :is(circle, text) { opacity: .25; }
+.cocoa-picture line.cocoa-faded, .cocoa-faded :is(circle, text), text.cocoa-faded { opacity: .25; }
 .cocoa-label.cocoa-faded rect { stroke: var(--line); }
 .cocoa-neurons circle { fill: var(--blue); }
 .cocoa-malecns circle { fill: var(--orange); }

@@ -74,7 +74,7 @@ function explainMistake(r, rows, minShare) {
 const STEPS = [
   ["Build graph", () =>
     "Each circle represents neurons with the same labels. The number gives the neuron count. Lines connect neurons to their " +
-    "labels. The small text gives the annotation field that a label comes from. Compound labels such as “PS008,PS009” " +
+    "labels. The small text on a line gives the annotation field that contains the label. Compound labels such as “PS008,PS009” " +
     "are also connected to their parts."],
   ["Ignore mistakes", explainMistake],
   ["Find connected components", r =>
@@ -161,7 +161,7 @@ class Align extends HTMLElement {
     const lost = [...r.all.nodes.values()].filter(n => !n.dataset && !r.graph.nodes.has(n.name)).map(n => n.name)
     if (lost.length) blocks.push({ nodes: lost })
 
-    const at = new Map(), X = { hemibrain: 45, label: 165, compound: 295, malecns: 435 }, HIGH = 46
+    const at = new Map(), X = { hemibrain: 45, label: 165, compound: 300, malecns: 465 }, HIGH = 42
     let y = 44
     for (const block of blocks) {
       const columns = { hemibrain: [], label: [], compound: [], malecns: [] }
@@ -172,16 +172,44 @@ class Align extends HTMLElement {
       }
       const place = n => columns.label.indexOf(n)
       for (const d of Object.keys(TITLES)) columns[d].sort((a, b) => place(a.type) - place(b.type) || this.rows.indexOf(a) - this.rows.indexOf(b))
-      const most = Math.max(...Object.values(columns).map(c => c.length), 1)
+      // Compound labels get rows of their own if lines from neurons to other labels would run behind them
+      const above = columns.malecns.some(row => [row.type, row.other].some(x => columns.label.includes(x))) ? columns.compound.length : 0
+      const most = Math.max(...Object.entries(columns).map(([name, c]) => above && name === "compound" ? 0 : c.length), 1)
       for (const [name, column] of Object.entries(columns)) {
-        column.forEach((n, i) => at.set(n, { x: X[name], y: y + HIGH * (i + 0.5 + (most - column.length) / 2) }))
+        const first = above && name === "compound" ? 0 : above + (most - column.length) / 2
+        column.forEach((n, i) => at.set(n, { x: X[name], y: y + HIGH * (first + i + 0.5) }))
       }
-      Object.assign(block, { top: y, bottom: y + HIGH * most })
-      y += HIGH * most + 14
+      const bottom = y + HIGH * (above + most)
+      Object.assign(block, { top: y, bottom })
+      y = bottom + 14
+    }
+
+    const shorten = n => n.length > 14 ? n.slice(0, 13) + "…" : n
+    const width = n => 16 + 7.4 * shorten(n).length
+    const taken = [...at].map(([n, p]) => ({ ...p, wide: typeof n === "string" ? width(n) : 28, high: 24 }))
+    /** A line with the name of a field, where the name covers nothing else if possible. */
+    const nameLine = (p, q, text, kind) => {
+      const wide = 5.2 * text.length, slope = (q.y - p.y) / (q.x - p.x)
+      const free = t => {
+        const spot = { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y), wide: wide + 6, high: 11 + Math.abs(slope) * wide }
+        return taken.some(o => Math.abs(o.x - spot.x) < (o.wide + spot.wide) / 2 && Math.abs(o.y - spot.y) < (o.high + spot.high) / 2)
+          ? null : spot
+      }
+      const spots = [0.5, 0.45, 0.4, 0.35, 0.3, 0.55, 0.6, 0.25, 0.65, 0.2, 0.7].map(free)
+      const spot = spots.find(Boolean) ?? { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }
+      taken.push(spot)
+      // The line has a gap for the name
+      const half = (wide / 2 + 3) / Math.hypot(1, slope), side = Math.sign(q.x - p.x) * half
+      const part = (x1, y1, x2, y2) => svg("line", { x1, y1, x2, y2, class: kind })
+      return [
+        part(p.x, p.y, spot.x - side, spot.y - side * slope), part(spot.x + side, spot.y + side * slope, q.x, q.y),
+        svg("text", { x: spot.x, y: spot.y, class: `cocoa-field ${kind}`,
+          transform: `rotate(${Math.atan(slope) * 180 / Math.PI} ${spot.x} ${spot.y})` }, text),
+      ]
     }
 
     const box = (top, bottom, i, title) => svg("g", { class: `cocoa-box cocoa-box${i % 6}` },
-      svg("rect", { x: 4, y: top - 3, width: 472, height: bottom - top + 6, rx: 8 }), title && svg("title", {}, title))
+      svg("rect", { x: 4, y: top - 3, width: 502, height: bottom - top + 6, rx: 8 }), title && svg("title", {}, title))
     const boxes = []
     if (this.step === 2 || this.step === 3) {
       r.usable.forEach((piece, i) => {
@@ -194,15 +222,16 @@ class Align extends HTMLElement {
     const nodeOf = new Map([...r.graph.rowsOf].flatMap(([n, rows]) => rows.map(row => [row, n])))
     const faded = n => (this.step === 2 && !inUsable.has(n)) || (this.step >= 3 && !shared.has(n))
     const groupOf = n => r.groups.findIndex(g => g.nodes.includes(n))
-    const line = (from, to, a, b, ignored) => {
+    const line = (from, to, a, b, ignored, fields) => {
       if (!at.has(from) || !at.has(to) || (ignored && this.step > 1)) return null
       const cut = this.step === 4 && groupOf(a) !== groupOf(b)
       const kind = ignored && this.step === 1 ? "cocoa-ignored" : faded(a) || faded(b) || cut ? "cocoa-faded" : ""
       const p = at.get(from), q = at.get(to)
-      return svg("line", { x1: p.x, y1: p.y, x2: q.x, y2: q.y, class: kind })
+      return fields ? nameLine(p, q, fields, kind) : svg("line", { x1: p.x, y1: p.y, x2: q.x, y2: q.y, class: kind })
     }
     const lines = this.rows.flatMap(row => [...new Set([row.type, row.other].filter(Boolean))].map(label =>
-      line(row, label, nodeOf.get(row), label, r.ignored.includes(row) && label === row.other && label !== row.type)))
+      line(row, label, nodeOf.get(row), label, r.ignored.includes(row) && label === row.other && label !== row.type,
+        Object.keys(FIELDS).filter(f => row[f] === label).map(f => FIELDS[f]).join(", "))))
     lines.push(...r.graph.edges.filter(e => !r.graph.nodes.get(e.a).dataset).map(e => line(e.a, e.b, e.a, e.b)))
 
     const marks = [...at].map(([n, { x, y }]) => {
@@ -211,19 +240,18 @@ class Align extends HTMLElement {
           svg("title", {}, `${count(n.n, "neuron")} of ${TITLES[n.dataset]}: ${Object.keys(FIELDS).filter(f => n[f]).map(f => `${FIELDS[f]} ${n[f]}`).join(", ")}`),
           svg("circle", { cx: x, cy: y, r: 14 }), svg("text", { x, y }, n.n))
       }
-      const short = n.length > 14 ? n.slice(0, 13) + "…" : n
-      const fields = Object.keys(FIELDS).filter(f => this.rows.some(row => row[f] === n)).map(f => FIELDS[f]).join(", ")
-      const wide = Math.max(16 + 7.4 * short.length, 14 + 5 * fields.length)
+      const short = shorten(n)
+      const wide = width(n)
       const named = this.step === 4 && r.groups.some(g => g.name === n)
       return svg("g", { class: `cocoa-label ${faded(n) ? "cocoa-faded" : ""} ${named ? "cocoa-named" : ""}` },
-        svg("title", {}, n), svg("rect", { x: x - wide / 2, y: y - 17, width: wide, height: 34, rx: 5 }),
-        svg("text", { x, y: fields ? y - 6 : y }, short), svg("text", { x, y: y + 8, class: "cocoa-field" }, fields))
+        svg("title", {}, n), svg("rect", { x: x - wide / 2, y: y - 12, width: wide, height: 24, rx: 5 }),
+        svg("text", { x, y }, short))
     })
     const summary = r.groups.map(g => g.name).join(", ") || "none"
-    return svg("svg", { viewBox: `0 0 480 ${y}`, role: "img", "aria-label": `Neurons and their labels. Shared labels: ${summary}` },
+    return svg("svg", { viewBox: `0 0 510 ${y}`, role: "img", "aria-label": `Neurons and their labels. Shared labels: ${summary}` },
       [[X.hemibrain, "hemibrain"], [(X.label + X.compound) / 2, "labels"], [X.malecns, "male CNS"]].map(([x, text]) =>
         svg("text", { x, y: 18, class: "cocoa-title" }, text)),
-      boxes, lines, marks)
+      boxes, lines.flat(), marks)
   }
 }
 
