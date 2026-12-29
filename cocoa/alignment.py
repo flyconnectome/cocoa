@@ -9,7 +9,7 @@ from scipy.sparse import vstack
 
 from .edges import count_partners
 from .features import by_direction
-from .labels import as_labels
+from .labels import as_labels, with_own
 from .mapping import GraphMapper
 from .neurons import Neurons
 from .project import Project
@@ -18,6 +18,8 @@ __all__ = ["align"]
 
 # Annotations that connecto gives the same names in all datasets
 KNOWN = ["side", "superclass", "class", "subclass", "nt"]
+# Shared labels with more types than this are worth a look
+MANY_TYPES = 10
 
 
 def align(
@@ -68,6 +70,8 @@ def align(
     p._did("align", "connectivity", datasets=datasets, split_by=split_by, mapper=how)
     if verbose:
         _report(p)
+        if isinstance(mapper, GraphMapper) and len(datasets) > 1:
+            _report_large_labels(mapper, mapping, neurons)
     return p
 
 
@@ -88,6 +92,12 @@ def match(neurons, split_by, mapper):
     table = pd.concat(tables, ignore_index=True)
     if table.duplicated(["dataset", "id"]).any():
         raise ValueError("Some neurons are in several of the sets of neurons. Remove one of them.")
+    if "side" in table and (left := ((table.dataset == "hemibrain") & (table.side == "left")).sum()):
+        warnings.warn(
+            f"{left:,} hemibrain neurons are on the left side, which is mostly missing from this dataset. "
+            "To use only the right side, select neurons with `ds.ids(..., side=\"right\")`.",
+            stacklevel=3,
+        )
 
     if not mapped:
         # Two sets of neurons from one dataset usually have the same
@@ -154,3 +164,11 @@ def _report(p):
     print(f"{p!r}\nThe features cover {p.neurons.cn_frac.mean():.0%} of the neurons' synapses on average")
     if (none := (p.neurons.cn_frac.fillna(0) == 0).sum()):
         print(f"  {none:,} neurons have no partners with shared labels")
+
+
+def _report_large_labels(mapper, mapping, neurons):
+    labels = with_own(pd.concat([n.labels for n in neurons], ignore_index=True).drop_duplicates())
+    types = mapper._types_per_label(mapping, labels)
+    if len(large := types[types > MANY_TYPES]):
+        some = ", ".join(f"{label} ({n:,} types)" for label, n in large.head(3).items())
+        print(f"  {len(large):,} shared labels combine more than {MANY_TYPES} types of one dataset: {some}")

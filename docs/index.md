@@ -84,6 +84,8 @@ p.save("fc1")    # saves the project as a folder
 neurons. `show` runs on your own computer and does not upload any data. `cc.open("fc1")` loads a saved project,
 including clusters that were edited in bigclust. `cc.show("fc1")` displays it.
 
+Before you interpret the results, read the [Gotchas](gotchas.md). They cover common mistakes that do not raise an error.
+
 The [notebooks](notebooks.md) show complete analyses with their results.
 
 ## Hemibrain

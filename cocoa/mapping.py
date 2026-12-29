@@ -155,10 +155,14 @@ class GraphMapper:
         """What neurons are called in their own dataset, in the column `type`."""
         return self._most_specific(labels[labels.own]).rename(columns={"label": "type"})
 
+    def _types_per_label(self, mapping, labels) -> pd.Series:
+        """How many types of one dataset each shared label combines, most first."""
+        types = mapping.merge(self._own_types(labels)).groupby(["label", "dataset"]).type.nunique()
+        return types.groupby("label").max().sort_values(ascending=False, kind="stable")
+
     def _warn_of_clumps(self, mapping, labels):
         """Mistakes in labels can tie types together that have nothing in common."""
-        types = mapping.merge(self._own_types(labels)).groupby(["label", "dataset"]).type.nunique()
-        types = types.groupby("label").max().sort_values(ascending=False)
+        types = self._types_per_label(mapping, labels)
         if len(clumps := types[types > CLUMP]):
             some = ", ".join(f"{label!r} ({n:,} types)" for label, n in clumps.head(3).items())
             warnings.warn(

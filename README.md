@@ -47,6 +47,7 @@ dataset.
 - [How labels are aligned](https://flyconnectome.github.io/cocoa/aligning/): an interactive illustration
 - [Comparing connections](https://flyconnectome.github.io/cocoa/comparing/): find connections that differ between two brains
 - [Datasets](https://flyconnectome.github.io/cocoa/datasets/)
+- [Gotchas](https://flyconnectome.github.io/cocoa/gotchas/): common mistakes that give misleading results
 - [Examples](https://flyconnectome.github.io/cocoa/recipes/): the whole interface in short examples
 - [Reference](https://flyconnectome.github.io/cocoa/reference/)
 - [llms.txt](https://flyconnectome.github.io/cocoa/llms.txt): documentation for coding agents

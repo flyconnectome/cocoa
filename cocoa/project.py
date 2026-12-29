@@ -210,7 +210,7 @@ class Project:
             settings = {"balance": balance, "by": by, **limits}
             clusters = cut_balanced(Z, groups, balance, **limits)
             if min_height is None:
-                self._warn_if_stuck(clusters, Z)
+                self._warn_if_stuck(clusters, Z, groups)
         self.clusters[column] = clusters
         return self._did("cluster", name, column=column, **settings)
 
@@ -423,13 +423,20 @@ class Project:
                 made[h["name"]] = h["of"], sources
         return made
 
-    def _warn_if_stuck(self, clusters, Z):
+    def _warn_if_stuck(self, clusters, Z, groups):
         """A single odd split near the top can keep many types together."""
         size = np.bincount(clusters).max()
         if size > max(len(self) / 3, 100):
+            sizes = groups.value_counts()
+            tiny = sizes[sizes < sizes.max() / 20]
+            why = "".join(
+                f" This can be due to the group {name!r}, which has only {n:,} of the {len(self):,} neurons. To remove it, use "
+                f"`p.subset(\"{groups.name} != {name!r}\")`."
+                for name, n in tiny.head(3).items()
+            )
             warnings.warn(
                 f"One cluster has {size:,} of the {len(self):,} neurons, because the split below it is "
-                f"not balanced. Use `max_height` to split it anyway. The highest join is at {Z[np.isfinite(Z[:, 2]), 2].max():.3g}.",
+                f"not balanced. Use `max_height` to split it anyway. The highest join is at {Z[np.isfinite(Z[:, 2]), 2].max():.3g}.{why}",
                 stacklevel=3,
             )
 

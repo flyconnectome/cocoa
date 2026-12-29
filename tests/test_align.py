@@ -397,6 +397,24 @@ def test_suspicious_clumps_are_reported():
         GraphMapper().map(table)
 
 
+@pytest.mark.parametrize("n, shown", [(10, False), (11, True)])
+def test_large_shared_labels_are_shown(n, shown, capsys):
+    """Below the number for a warning, but more than usual."""
+    edges = pd.DataFrame({"pre": [1], "post": [2], "weight": [1]})
+    table = labels(x={i: [f"T{i}", "all"] for i in range(1, n + 1)}, y={1: "all", 2: "all"})
+    a, b = (cc.Neurons(d, [1, 2], edges=edges, labels=table[table.dataset == d]) for d in "xy")
+    cc.align(a, b)
+    assert ("1 shared labels combine more than 10 types of one dataset: all (11 types)" in capsys.readouterr().out) == shown
+
+
+def test_the_left_side_of_the_hemibrain_is_reported():
+    with pytest.warns(UserWarning, match="1 hemibrain neurons are on the left side.*side=\"right\""):
+        cc.align(made_up("hemibrain"), made_up("y"), verbose=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cc.align(made_up("hemibrain", ids=[2]), made_up("y"), verbose=False)
+
+
 def test_recipe_for_the_male_cns():
     ann = pd.DataFrame({
         "id": [1, 2, 3, 4, 5, 6, 7],
