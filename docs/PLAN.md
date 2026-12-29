@@ -281,11 +281,14 @@ that are strong enough to compare):
 - Left and right are a fair yardstick across brains: judged by the other brain, 3 to 7% of the
   differences between both sides are below p = 0.05, and 0.07 to 0.16% below 0.001.
 - One side alone singles out hardly any connection between the two brains (q < 0.1). Both sides
-  together single out about 4,700. For the two sides of one brain, judged by the other, it is none. That says
+  together single out about 5,600. For the two sides of one brain, judged by the other, it is none. That says
   little, as it is a single pair as well: the share with p < 0.05 is the better check (14% between the brains).
 - An independent check with simulations found that strong connections decided too much what was expected for
   the others of a type: 17 to 25% of the findings were false instead of 10%. They now count less, and
-  7 to 11% are false.
+  8 to 9% are false.
+- The plain deviation (observed minus expected) is lopsided if one dataset has several times more synapses,
+  and gave hundreds of false findings. An arcsine, the usual way to make the spread of a fraction the same
+  for all values, solves this up to about five times.
 - Scaling by the total of both types explains about half of the excess variance between brains. It makes
   completeness per neuropil unnecessary for this.
 - The prototype took the scaled up number of synapses as certain, and so underestimated the spread:

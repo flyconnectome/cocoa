@@ -63,7 +63,7 @@ brain. A few differences alone cannot reach a small `q`, however large they are,
 rows of the table, too.
 
 In the central brains of FlyWire and the male CNS, 269,000 connections are strong enough to compare. About
-4,700 of these have `q < 0.1`.
+5,600 of these have `q < 0.1`.
 
 As a check, we compared the two sides of each brain, judged by those of the other: 3 to 7% of the connections
 have `p < 0.05`, close to the 5% to expect without differences. Between the two brains, it is 14%. None has
@@ -89,8 +89,10 @@ is weaker than expected. If a type changes that much, look at both numbers, and 
 - Put both sides of *each* of the brains that you compare into `baseline`. Some brains are more
   symmetric than others.
 - Compare two pairs of groups if you can. A single one finds much less.
-- Connections need at least `min_synapses` (10) in both brains together, for every pair. So one that is strong on the left and nearly
-  missing on the right of both brains is left out.
+- Connections need at least `min_synapses` (10) in both brains together, for every pair. So one that is
+  strong on the left and nearly missing on the right of both brains is left out.
+- One dataset can have several times more synapses than the other. Beyond about five times, expect some
+  false findings, mostly if you compare only one pair.
 
 !!! warning "What a difference means"
 

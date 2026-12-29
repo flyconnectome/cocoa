@@ -60,14 +60,15 @@ def thin(
         edges: Connections with the columns `pre`, `post` and `weight`, and `roi` if completeness
             differs between neuropils.
         seen: Which fraction of the synapses was found in this data. See `upscale`.
-        target: Which fraction is to be left. Neuropils that have less already stay as they are.
+        target: Which fraction is to be left. It can be 0 for some neuropils, which are then left out.
+            Neuropils that have less already stay as they are.
         n: How many times to draw. A single time if left out.
         seed: For the random numbers. The same seed gives the same result.
 
     Returns:
         As for `sample`.
     """
-    left = _per_edge(edges, target) / _per_edge(edges, seen)
+    left = _per_edge(edges, target, target=True) / _per_edge(edges, seen)
     if (more := left > 1 + 1e-9).any():
         share = edges.weight.to_numpy()[more].sum() / edges.weight.sum()
         warnings.warn(
@@ -115,7 +116,7 @@ def sample(
     """
     if not 0 <= false < 1:
         raise ValueError(f"`false` must be a fraction from 0 to 1, not {false}.")
-    seen, target = _per_edge(edges, seen), _per_edge(edges, target)
+    seen, target = _per_edge(edges, seen), _per_edge(edges, target, target=True)
 
     def draw(random, weight):
         # On average, this makes the total weight / seen
@@ -143,8 +144,12 @@ def _draw(edges, draw, n, seed) -> pd.DataFrame:
     return result[result.weight > 0].reset_index(drop=True)
 
 
-def _per_edge(edges, completeness) -> np.ndarray:
-    """The completeness of the neuropil of each connection."""
+def _per_edge(edges, completeness, *, target=False) -> np.ndarray:
+    """The completeness of the neuropil of each connection.
+
+    A `target` can have nothing in some neuropils, such as a dataset with only a part of the brain. Data
+    that was seen cannot, so their completeness is unknown.
+    """
     if isinstance(completeness, (int, float)):
         found = np.broadcast_to(float(completeness), len(edges))
     else:
@@ -157,12 +162,12 @@ def _per_edge(edges, completeness) -> np.ndarray:
             if missing := {"roi", "roipre", "roipost", "totalpre", "totalpost"} - set(completeness):
                 raise ValueError(f"The table of completeness has no column {', '.join(sorted(missing))}.")
             table = completeness.drop_duplicates("roi").set_index("roi")
-            table = table[(table.roipre > 0) & (table.roipost > 0)]
+            covered = table[(table.roipre > 0) & (table.roipost > 0)]
 
             def fraction(x):
                 return (x.roipre / x.totalpre) * (x.roipost / x.totalpost)
 
-            average, table = fraction(table.sum()), fraction(table)
+            average, table = fraction(covered.sum()), fraction(table if target else covered)
         else:
             table = pd.Series(completeness, dtype=float)
             average = table.mean()
@@ -180,7 +185,8 @@ def _per_edge(edges, completeness) -> np.ndarray:
                 stacklevel=3,
             )
         found = np.where(np.isnan(found), average, found)
-    if len(found) and not (0 < found.min() and found.max() <= 1):
+    nothing = target and not isinstance(completeness, (int, float))
+    if len(found) and not ((0 < found.min() or nothing and found.min() == 0) and found.max() <= 1):
         raise ValueError("Completeness must be a fraction, above 0 and up to 1.")
     return found
 

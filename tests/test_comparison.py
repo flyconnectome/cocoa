@@ -85,6 +85,18 @@ def test_only_types_that_all_groups_have(capsys):
         cc.type_connections(x, y, verbose=False)
 
 
+def test_neurons_that_cannot_be_compared():
+    x = small("x", [(1, 2, 5), (3, 4, 6), (1, 5, 3)], ("left", "left", "right", "right", "right"), ("A", "B", "A", "B", None))
+    middle = small("y", [(1, 2, 7), (3, 4, 1)], ("center",) * 4)
+    with pytest.raises(ValueError, match="None of the neurons in y have a usable value of 'side'"):
+        cc.type_connections(x, middle, split_by="side", verbose=False)
+    # One of several sets has no neuron with a type
+    ann = x.annotations
+    some, other = (cc.Neurons("x", ids, edges=x.edges, annotations=ann, labels="type") for ids in ([1, 2, 3, 4], [5]))
+    y = small("y", [(1, 2, 7), (3, 4, 1)])
+    assert cc.type_connections(some, other, y, verbose=False).loc[("A", "B")].tolist() == [11, 8]
+
+
 def test_connections_between_labels():
     e = pd.DataFrame({"pre": [1, 2, 1, 9], "post": [3, 3, 3, 3], "roi": ["AL", "AL", "LH", "AL"], "weight": [1, 2, 4, 8]})
     want = pd.DataFrame({"pre": "A", "post": "B", "roi": ["AL", "LH"], "weight": [3, 4]})
@@ -92,6 +104,9 @@ def test_connections_between_labels():
     for labels in ({1: "A", 2: "A", 3: "B"}, table):
         pd.testing.assert_frame_equal(cc.label_edges(e, labels), want, check_dtype=False)
     assert cc.label_edges(e.drop(columns="roi"), table).weight.tolist() == [7]
+    # Synapses in no neuropil count
+    e.loc[2, "roi"] = None
+    assert cc.label_edges(e, table).weight.tolist() == [3, 4]
     with pytest.raises(ValueError, match="from several datasets"):
         cc.label_edges(e, pd.concat([table, table.assign(dataset="y")]))
 
@@ -153,8 +168,11 @@ def test_types_with_more_neurons_in_one_dataset():
     assert (cc.differences(w, X, Y, baseline=SIDES, scale="total").loc["T7"].p < 0.01).mean() > 0.8
 
 
-def brains(change, seed=0, n_types=300):
-    """Connections of two brains whose sides vary, where some are really different (`change`)."""
+def brains(change, seed=0, n_types=300, more=1):
+    """Connections of two brains whose sides vary, where some are really different (`change`).
+
+    y has `more` times as many synapses as x.
+    """
     rng = np.random.default_rng(seed)
     index = pd.MultiIndex.from_product([[f"T{i}" for i in range(n_types)]] * 2, names=["pre", "post"])
     strength = np.exp(rng.normal(2, 1.7, len(index)))
@@ -163,7 +181,7 @@ def brains(change, seed=0, n_types=300):
     factors = {}
     for name in ("x", "y"):
         size = np.exp(rng.normal(0, 0.3, (2, n_types)))
-        factors[name] = np.outer(*size).ravel() * (changed if name == "y" else 1)
+        factors[name] = np.outer(*size).ravel() * (changed * more if name == "y" else 1)
     w = {c: rng.poisson(strength * factors[c[0]] * rng.gamma(1 / spread**2, spread**2)) for c in (*X, *Y)}
     return pd.DataFrame(w, index), changed != 1
 
@@ -184,6 +202,17 @@ def test_nothing_is_found_without_differences():
     # One brain judged by the other
     d = cc.differences(w, *Y, baseline=[X])
     assert 0.03 < (d.p < 0.05).mean() < 0.07 and (d.q < 0.1).sum() < 5
+
+
+@pytest.mark.parametrize("a, b", [(X, Y), (X[0], Y[0]), (Y, X)])
+def test_datasets_of_different_size(a, b):
+    """The deviations must be as symmetric as those between two sides, or hundreds seem unusual."""
+    w, _ = brains(0, more=4)
+    d = cc.differences(w, a, b, baseline=SIDES)
+    assert 0.02 < (d.p < 0.05).mean() < 0.06 and (d.q < 0.1).sum() < 10
+    w, changed = brains(0.1, more=4)
+    found = cc.differences(w, X, Y, baseline=SIDES).query("q < 0.1")
+    assert len(found) > 500 and (~pd.Series(changed, w.index).loc[found.index]).mean() < 0.12
 
 
 def test_a_connection_that_does_not_change_with_its_types():
@@ -277,6 +306,18 @@ def test_neuropils_that_are_less_complete_already():
     assert 1900 < thin.set_index("post").weight[2] < 2100
     with pytest.warns(UserWarning, match="25% of the synapses are in neuropils of unknown .* such as MB_CA_R. .* average, 60%"):
         cc.noise.upscale(edges(), {"AL_R": 0.4, "NotPrimary": 0.8})
+
+
+@pytest.mark.parametrize("draw", [cc.noise.thin, cc.noise.sample])
+def test_neuropils_that_the_target_does_not_have(draw):
+    """Such as those outside of a dataset with a part of the brain. Nothing is left there."""
+    target = pd.DataFrame({"roi": ["AL_R", "CA(R)"], "roipre": [10, 0], "totalpre": 10, "roipost": [5, 0], "totalpost": 10})
+    e = edges()[lambda x: x.roi != "NotPrimary"]
+    for some in (target, {"AL_R": 0.5, "CA(R)": 0}):
+        assert draw(e, target=some).set_index("post").weight[2] == pytest.approx(500, rel=0.15)
+    # But it is unknown for synapses that are there
+    with pytest.warns(UserWarning, match="33% of the synapses are in neuropils of unknown completeness"):
+        assert cc.noise.upscale(e, target).weight.tolist() == [4000, 2000]
 
 
 def test_false_synapses():

@@ -62,6 +62,8 @@ def type_connections(
     table, _, mapping, _ = match(neurons, split_by, mapper)
     if split_by == "side":
         table = table[table.side != "center"]
+    if gone := {n.dataset for n in neurons} - set(table.dataset):
+        raise ValueError(f"None of the neurons in {', '.join(sorted(gone))} have a usable value of {split_by!r}.")
     groups = table.groupby("dataset", sort=False).group.unique().map(sorted).explode().to_numpy()
     table = table.merge(mapping.rename(columns={"label": "type"}), on=["dataset", "id"])
     # Without neurons of a type, there is nothing to compare
@@ -76,6 +78,8 @@ def type_connections(
     for n in neurons:
         pre = table[table.dataset == n.dataset]
         post = pre[pre.id.isin(n.ids)]
+        if post.empty:
+            continue
         for edges in slices(n.edges):
             i = pd.Index(pre.id).get_indexer(edges.pre)
             j = pd.Index(post.id).get_indexer(edges.post)
@@ -131,9 +135,13 @@ def label_edges(edges: pd.DataFrame, labels: Mapping | pd.Series | pd.DataFrame)
     by = ["pre", "post", *(["roi"] if "roi" in edges else [])]
 
     def add_up(part):
-        return part.groupby(by, as_index=False, observed=True).weight.sum()
+        # Some synapses are in no neuropil
+        return part.groupby(by, as_index=False, observed=True, dropna=False).weight.sum()
 
-    parts = [add_up(part.assign(pre=part.pre.map(labels), post=part.post.map(labels))) for part in slices(edges)]
+    parts = [
+        add_up(part.assign(pre=part.pre.map(labels), post=part.post.map(labels)).dropna(subset=["pre", "post"]))
+        for part in slices(edges)
+    ]
     return add_up(pd.concat(parts)).astype({"pre": object, "post": object})
 
 
@@ -234,7 +242,7 @@ def differences(
     usual = [_deviation(weights, *pair, scale) for pair in baseline]
     found = [_deviation(weights, *pair, scale) for pair in zip(a, b)]
     spread = _usual_spread(usual, min_synapses)
-    usual, found = ([d._replace(z=d.z / spread(d.n)) for d in some] for some in (usual, found))
+    usual, found = ([d._replace(z=d.z / spread(d.size)) for d in some] for some in (usual, found))
     # Connections that vary much in one brain do so in others, so pairs are combined connection by
     # connection. Only the direction is independent, as nothing makes the left side the stronger one
     null = np.sort(np.concatenate([
@@ -263,12 +271,14 @@ def differences(
 class _Deviation(NamedTuple):
     """How far connections are from what is expected.
 
-    `n` is the number of synapses in both groups, `z` the deviation in units of chance, `ratio` how
-    many times stronger the connection should be in the second group, and `overall` how many times
-    more synapses that group has.
+    `n` is the number of synapses in both groups, and `size` how many would say as much if both
+    should have equally many. `z` is the deviation in units of chance, `ratio` how many times
+    stronger the connection should be in the second group, and `overall` how many times more synapses
+    that group has.
     """
 
     n: np.ndarray
+    size: np.ndarray
     z: np.ndarray
     ratio: np.ndarray
     overall: float
@@ -296,30 +306,32 @@ def _deviation(weights, a, b, scale) -> _Deviation:
             usual = (expected @ factors[1 - k])[codes] - weight * x * overall * factors[1 - k][others]
             ratio = ratio * (rest + PRIOR) / (np.maximum(usual, 0) + PRIOR)
     share = ratio / (1 + ratio)
-    chance = np.sqrt(np.maximum(n * share * (1 - share), 1e-9))
-    return _Deviation(n, (y - n * share) / chance, ratio, overall)
+    # The arcsine makes deviations in both directions equally common, also if one group should have most
+    # of the synapses. Otherwise, these could not be compared with those between two equal sides
+    z = 2 * np.sqrt(n + 0.5) * (np.arcsin(np.sqrt((y + 0.375) / (n + 0.75))) - np.arcsin(np.sqrt(share)))
+    return _Deviation(n, 4 * n * share * (1 - share), z, ratio, overall)
 
 
-def _usual_spread(usual, min_synapses, size=500):
+def _usual_spread(usual, min_synapses, per_class=500):
     """A function for how far connections of some strength usually deviate in the baseline."""
-    n, z = (np.concatenate(x) for x in zip(*((d.n, np.abs(d.z)) for d in usual)))
-    strong = n >= min_synapses
-    n, z = n[strong], z[strong]
-    if len(n) < size:
+    strong = [d.n >= min_synapses for d in usual]
+    size = np.concatenate([d.size[some] for d, some in zip(usual, strong)])
+    z = np.concatenate([np.abs(d.z[some]) for d, some in zip(usual, strong)])
+    if len(size) < per_class:
         raise ValueError(
-            f"The baseline has only {len(n):,} connections that are strong enough to judge others by, "
-            f"and needs {size:,}. Compare more neurons."
+            f"The baseline has only {len(size):,} connections that are strong enough to judge others by, "
+            f"and needs {per_class:,}. Compare more neurons."
         )
     # In classes of strength with equally many connections, and smoothly in between
-    limits = np.unique(np.quantile(n, np.linspace(0, 1, min(len(n) // size, 50) + 1)))[1:-1]
-    classes = pd.DataFrame({"n": np.log(n), "z": z}).groupby(np.searchsorted(limits, n, "right"))
-    at, spread = classes.n.mean().to_numpy(), np.maximum(classes.z.quantile(0.95).to_numpy(), 1)
+    limits = np.unique(np.quantile(size, np.linspace(0, 1, min(len(size) // per_class, 50) + 1)))[1:-1]
+    classes = pd.DataFrame({"at": np.log(size), "z": z}).groupby(np.searchsorted(limits, size, "right"))
+    at, spread = classes["at"].mean().to_numpy(), np.maximum(classes.z.quantile(0.95).to_numpy(), 1)
 
-    def usual_at(n):
-        n = np.log(np.maximum(n, 1))
+    def usual_at(size):
+        x = np.log(np.maximum(size, 1))
         # Beyond the strongest class, sides differ by the same percentage, which is a growing number
         # of units of chance
-        return np.exp(np.interp(n, at, np.log(spread)) + np.maximum(n - at[-1], 0) / 2)
+        return np.exp(np.interp(x, at, np.log(spread)) + np.maximum(x - at[-1], 0) / 2)
 
     return usual_at
 
