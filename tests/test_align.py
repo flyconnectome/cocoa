@@ -258,6 +258,33 @@ def test_names_that_do_not_fit_the_type_are_ignored():
     assert ignored(table) == ["x0 B"]
 
 
+def test_a_wrong_name_that_belongs_to_several_types():
+    """As in BANC: 40 neurons called R7p are of type R7, 30 of type R8, and one is an AVLP059."""
+    x = {i: ["R7" if i < 40 else "R8", "R7p"] for i in range(70)} | {i: ["AVLP059", "AVLP059"] for i in range(70, 75)}
+    x[70] = ["AVLP059", "R7p"]
+    x |= {i: [f"Other{i}", "R7p"] for i in range(75, 84)}  # so that neither R7 nor R8 has more than half
+    y = {i: "R7p" for i in range(40)} | {i: "AVLP059" for i in range(40, 44)}
+    table = foreign(labels(x=x, y=y))
+    assert "x70 R7p" in ignored(table) and len(ignored(table)) == 10
+    found = mapped(table)
+    assert found["x71"] == found["y40"] == "AVLP059" != found["x0"]
+
+
+def test_a_name_for_many_small_types_is_kept():
+    """A coarse name is common for none of them, but right for all."""
+    names = {i: [f"T{i // 2}", "coarse"] for i in range(60)}
+    assert ignored(foreign(labels(x=names, y={i: "coarse" for i in range(60)}))) == []
+
+
+def test_neurons_are_not_named_after_an_exception():
+    both = ["R7", "AVLP059"]  # in other proportions than R7, so that these are not split off
+    table = labels(x={i: "R7" for i in range(40)} | {40: both}, y={i: "R7" for i in range(40)} | dict.fromkeys(range(40, 43), both))
+    assert set(mapped(table).values()) == {"R7"}
+    # But after the simplest one otherwise, also if others are more common
+    table = labels(x={i: "FB4P" for i in range(5)}, y={i: ["FB4P", "FB4P_a" if i < 2 else "FB4P_b"] for i in range(9)})
+    assert set(mapped(table).values()) == {"FB4P"}
+
+
 def test_own_types_do_not_depend_on_the_name_of_the_dataset():
     ann = pd.DataFrame({"id": range(200), "cell_type": ["A"] * 100 + ["B"] * 100, "note": None})
     ann["hemibrain_type"] = ann.cell_type.where(ann.id != 0, "B")

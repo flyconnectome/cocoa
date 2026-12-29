@@ -16,6 +16,9 @@ __all__ = ["GraphMapper"]
 # More types than this for one shared label are suspicious. The most among hemibrain, FlyWire, the
 # male CNS and MANC is 12.
 CLUMP = 20
+# Matched neurons are not named after a label that has less than this share of the neurons of the most
+# common one
+MINORITY = 0.1
 
 
 class GraphMapper:
@@ -36,13 +39,14 @@ class GraphMapper:
         synonyms: Pairs of labels that mean the same.
         exclude: Labels to ignore, also as patterns such as "/KC". See `Recipe`.
         keep: Labels to use even if they do not occur in all datasets.
-        names: How to name matched neurons: "first" uses the simplest of their labels, "all" combines all
-            labels, separated by semicolons.
+        names: How to name matched neurons: "first" uses the simplest of their labels, except for labels
+            that only few of the neurons have, "all" combines all labels, separated by semicolons.
         min_share: Threshold for ignoring likely annotation errors. A label from another dataset is
             ignored if fewer than this fraction of the neurons with the label have the neuron's type,
             and the label is also rare within that type: fewer than this fraction of its neurons have it
-            or, if the label mostly belongs to a different type, only a single neuron or fewer than half
-            of them. A single error can otherwise connect two large types. Use 0 to keep all labels.
+            or, if most neurons with the label have other types that are common for it, only a single
+            neuron or fewer than half of them. A single error can otherwise connect two large types. Use
+            0 to keep all labels.
         prefer_groups: With a single dataset, treat groups like any other label. Groups approximate cell
             types within the dataset, and are usually finer. By default, they are only used for neurons
             without a type.
@@ -92,7 +96,7 @@ class GraphMapper:
             # This can leave several pieces, and some without neurons of all datasets
             for piece in _pieces(self._without_dead_ends(connected), n_datasets):
                 for G in _split(piece):
-                    name = self._name(n for n, d in G.nodes(data=True) if "dataset" not in d)
+                    name = self._name(G)
                     shared += [(n, name) for n, d in G.nodes(data=True) if "dataset" in d]
 
         shared = pd.DataFrame(shared, columns=["group", "label"], dtype=object)
@@ -144,11 +148,14 @@ class GraphMapper:
             return rows.groupby(list(columns)).id.transform("nunique")
 
         n, of_type, of_name = neurons(*name, "type"), neurons("dataset", "type"), neurons(*name)
-        most = rows.assign(n=n).groupby(name).n.transform("max")
+        fringe = n < self.min_share * of_name
+        # Neurons of the types that the name is common for. There can be several, such as R7 and R8
+        once = ~rows.duplicated([*name, "type"]) & ~fringe
+        main = rows.assign(n=n.where(once, 0)).groupby(name).n.transform("sum")
         rare = n < self.min_share * of_type
         # Several neurons do not have the same wrong name, if most of their type have it
-        elsewhere = (most > of_name / 2) & ((n < 2) | (n < of_type / 2))
-        wrong = (n < self.min_share * of_name) & (rare | elsewhere) & ~rows.own
+        elsewhere = (main > of_name / 2) & ((n < 2) | (n < of_type / 2))
+        wrong = fringe & (rare | elsewhere) & ~rows.own
         return labels[~np.isin(np.arange(len(labels)), rows.index[wrong])]
 
     def _own_types(self, labels) -> pd.DataFrame:
@@ -254,12 +261,16 @@ class GraphMapper:
                     keep.update(node for path in paths for node in path[1:])
         return _part(G, keep)
 
-    def _name(self, labels):
-        labels = set(labels)
+    def _name(self, G):
+        labels = {n for n, d in G.nodes(data=True) if "dataset" not in d}
         if self.names == "all":
             # Without compound labels that say nothing new
             known = {x for x in labels if x.count(",") and labels.issuperset(split(x) or [None])}
             return "; ".join(sorted(labels - known))
+        # Not after a label that hardly any of the neurons have. Nobody has those that are only in `synonyms`
+        neurons = dict(G.degree(labels, weight="weight"))
+        common = MINORITY * max(neurons.values())
+        labels = {x for x, n in neurons.items() if n >= common or not n}
         return min(labels, key=lambda x: (x.count(","), x))
 
 

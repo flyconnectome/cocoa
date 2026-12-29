@@ -24,9 +24,10 @@ function misfits(rows, minShare) {
     const n = count(r => sameName(r) && r.type === row.type)
     const ofType = count(r => r.dataset === row.dataset && r.type === row.type)
     const ofName = count(sameName)
-    const types = [...new Set(rows.filter(sameName).map(r => r.type))]
-    const most = Math.max(...types.map(t => count(r => sameName(r) && r.type === t)))
-    const elsewhere = most > ofName / 2 && (n < 2 || n < ofType / 2)
+    // Neurons of the types that the name is common for
+    const types = [...new Set(rows.filter(sameName).map(r => r.type))].map(t => count(r => sameName(r) && r.type === t))
+    const main = types.filter(x => x >= minShare * ofName).reduce((sum, x) => sum + x, 0)
+    const elsewhere = main > ofName / 2 && (n < 2 || n < ofType / 2)
     return n < minShare * ofName && (n < minShare * ofType || elsewhere)
   })
 }
@@ -174,9 +175,11 @@ function splitUp(G) {
   return halves.flatMap(half => splitUp(part(G, half)))
 }
 
-/** The simplest of the labels. */
+/** The simplest of the labels, without those that hardly any of the neurons have. */
 function nameOf(G) {
-  const labels = [...G.nodes.values()].filter(n => !n.dataset).map(n => n.name)
+  const all = [...G.nodes.values()].filter(n => !n.dataset).map(n => n.name)
+  const neurons = new Map(all.map(x => [x, G.edges.filter(e => e.a === x || e.b === x).reduce((sum, e) => sum + e.weight, 0)]))
+  const labels = all.filter(x => neurons.get(x) >= 0.1 * Math.max(...neurons.values()))
   const commas = x => x.split(",").length
   return labels.sort((a, b) => commas(a) - commas(b) || byName(a, b))[0]
 }
