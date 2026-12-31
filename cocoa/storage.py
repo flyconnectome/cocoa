@@ -39,6 +39,7 @@ FILES = [
     ("neuroglancer", "parts", "index"),
     ("neuroglancer", "parts", "files"),
     ("neuroglancer", "source", "*"),
+    ("neuroglancer", "alternatives", "*", "source", "*"),
     ("meta", "sources", "*", "config", "filepath"),
 ]
 
@@ -49,7 +50,8 @@ def save(
     *,
     name: str | None = None,
     description: str | None = None,
-    meshes: dict[str, str] | None = None,
+    meshes: dict[str, str] | dict[str, dict[str, str]] | None = None,
+    mesh_ids: dict[str, str] | None = None,
     neuropil: str | Path | None = None,
     overwrite: bool = False,
 ) -> Path:
@@ -62,7 +64,12 @@ def save(
         description: Description to show in bigclust.
         meshes: Source of the neuron meshes for each dataset, as a Neuroglancer URL. By default, the meshes
             from connecto, in the space of each dataset. Use transformed meshes to show all datasets in
-            the same space.
+            the same space. For several versions of the meshes, such as before and after a new
+            segmentation, give the name of each version and its sources:
+            `{"v2": {"flywire": "precomputed://…"}, "v1": {"flywire": "precomputed://…"}}`. The first one is
+            shown at the start, and the others only need the datasets that differ from it.
+        mesh_ids: If neurons have other IDs in a version of the meshes, the column with them for that version,
+            such as `{"v1": "old_id"}`. This is not possible for the first version.
         neuropil: Mesh of the brain: a file, a URL, or a Neuroglancer source.
         overwrite: Replace the project in this folder, if there is one. Files that were not
             written by cocoa are kept.
@@ -76,8 +83,7 @@ def save(
             raise FileExistsError(f"{path} has other files in it. Choose a new folder.")
         if not overwrite:
             raise FileExistsError(f"There is a project in {path}. Use `overwrite=True` to replace it.")
-    if unknown := set(meshes or {}) - set(datasets):
-        raise ValueError(f"There are meshes for {', '.join(unknown)}, but only neurons of {', '.join(datasets)}.")
+    versions = _mesh_versions(project, meshes or {}, mesh_ids or {})
     if not project.embeddings:
         source = next(iter([*project.features, *project.neighbors]), None)
         if source is None:
@@ -94,7 +100,15 @@ def save(
         if description is not None:
             info["description"] = description
         viewer = dict(info.get("neuroglancer") or {})
-        if meshes:
+        if None not in versions:
+            main, *others = versions
+            viewer["source_name"] = main
+            viewer["alternatives"] = [
+                {"name": name, "source": versions[name]}
+                | ({"id_column": mesh_ids[name]} if name in (mesh_ids or {}) else {})
+                for name in others
+            ]
+        if meshes := next(iter(versions.values())):
             known = viewer.get("source") or {}
             if isinstance(known, str):
                 if known in project.neurons:
@@ -125,6 +139,22 @@ def save(
         (folder / "info").write_text(json.dumps(_plain(info), indent=2, default=repr, allow_nan=False))
         _replace(path, folder, old=["info", *ours, *(tables & new)], new=[*sorted(new), "info"])
     return path
+
+
+def _mesh_versions(project, meshes, mesh_ids) -> dict[str | None, dict[str, str]]:
+    """The sources of each version of the meshes. A single version without a name has the key None."""
+    named = [isinstance(sources, dict) for sources in meshes.values()]
+    if any(named) and not all(named):
+        raise ValueError("`meshes` has both sources and versions. Give one source per dataset, or versions of them.")
+    versions = meshes if any(named) else {None: meshes}
+    datasets = list(dict.fromkeys(project.neurons.dataset))
+    if unknown := {dataset for sources in versions.values() for dataset in sources} - set(datasets):
+        raise ValueError(f"There are meshes for {', '.join(unknown)}, but only neurons of {', '.join(datasets)}.")
+    if unknown := set(mesh_ids) - set(list(versions)[1:]):
+        raise ValueError(f"`mesh_ids` is for further versions of the meshes, and {', '.join(unknown)} is none of them.")
+    if unknown := set(mesh_ids.values()) - set(project.neurons):
+        raise ValueError(f"There is no column {', '.join(unknown)} with IDs of the meshes.")
+    return versions
 
 
 def _replace(path, folder, old, new):
@@ -254,6 +284,8 @@ def _with_files(info, change) -> dict:
     def at(settings, *keys):
         """Change what is at some place in the settings, where "*" is for all there."""
         key, *rest = keys
+        if keys == ("*",) and isinstance(settings, str):
+            return one(settings)
         if not isinstance(settings, (dict, list)):
             return settings
         every = settings.items() if isinstance(settings, dict) else enumerate(settings)
@@ -270,8 +302,6 @@ def _with_files(info, change) -> dict:
 
     for keys in FILES:
         info = at(info, *keys)
-    if isinstance((viewer := info.get("neuroglancer")), dict) and isinstance(viewer.get("source"), str):
-        info["neuroglancer"] = viewer | {"source": one(viewer["source"])}
     return info
 
 

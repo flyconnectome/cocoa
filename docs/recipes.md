@@ -154,3 +154,20 @@ Each dataset has its own coordinate system. To show all neurons in the same spac
 ```python
 p.save("project", meshes={"flywire": "precomputed://https://.../flywire_in_malecns_space"})
 ```
+
+A project can have several versions of the meshes, for example from before and after a new segmentation. Give each
+version a name. The first one is shown at the start, and the others only need the datasets that differ from it:
+
+```python
+p.save(
+    "project",
+    meshes={
+        "new": {"malecns": "precomputed://gs://.../new", "flywire": "precomputed://https://.../flywire"},
+        "old": {"malecns": "precomputed://gs://.../old"},
+    },
+    mesh_ids={"old": "old_id"},   # only if neurons have other IDs in that version: the column with them
+)
+```
+
+In the browser, you can switch between the versions or show two at the same time. See the
+[guide of bigclust](https://github.com/flyconnectome/bigclust-web/blob/main/docs/user-guide.md#compare-versions-of-the-meshes).

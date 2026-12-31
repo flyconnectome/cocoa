@@ -852,6 +852,61 @@ def test_meshes_for_one_dataset_only(full, tmp_path):
         full.save(tmp_path / "q", meshes={"y": "precomputed://y"})
 
 
+def test_versions_of_the_meshes(full, tmp_path):
+    full.neurons["old_id"] = full.neurons.id.astype(str)
+    versions = {
+        "v2": {"x": "precomputed://gs://x2", "y": "precomputed://y"},
+        "v1": {"x": "precomputed://gs://x1"},
+        "v0": {"x": "skeletons://swc"},
+    }
+    full.save(tmp_path / "p", meshes=versions, mesh_ids={"v1": "old_id"})
+    (tmp_path / "p" / "swc").mkdir()
+    viewer = json.loads((tmp_path / "p" / "info").read_text())["neuroglancer"]
+    assert viewer["source"] == versions["v2"] and viewer["source_name"] == "v2"
+    assert viewer["alternatives"] == [
+        {"name": "v1", "source": versions["v1"], "id_column": "old_id"},
+        {"name": "v0", "source": versions["v0"]},
+    ]
+    # They stay when the project is saved elsewhere, also with another source for the first version
+    p = cc.open(tmp_path / "p")
+    p.save(tmp_path / "q", meshes={"x": "precomputed://new"})
+    viewer = json.loads((tmp_path / "q" / "info").read_text())["neuroglancer"]
+    assert viewer["source"] == {"x": "precomputed://new", "y": "precomputed://y"}
+    assert [v["name"] for v in viewer["alternatives"]] == ["v1", "v0"]
+    assert viewer["alternatives"][1]["source"]["x"] == f"skeletons://{tmp_path / 'p' / 'swc'}"
+    # New versions replace all
+    p.save(tmp_path / "r", meshes={"b": {"x": "precomputed://b"}, "a": {"x": "precomputed://a"}})
+    viewer = json.loads((tmp_path / "r" / "info").read_text())["neuroglancer"]
+    assert viewer["source_name"] == "b" and [v["name"] for v in viewer["alternatives"]] == ["a"]
+
+
+def test_one_source_for_a_version_of_the_meshes(full, tmp_path):
+    """The format also allows one for all datasets, or the name of a column."""
+    (tmp_path / "p").mkdir()
+    alternatives = [{"name": n, "source": s} for n, s in {"a": "skeletons://swc", "b": "label"}.items()]
+    full.info["neuroglancer"]["alternatives"] = alternatives
+    full.save(tmp_path / "p")
+    (tmp_path / "p" / "swc").mkdir()
+    viewer = cc.open(tmp_path / "p").info["neuroglancer"]
+    assert [v["source"] for v in viewer["alternatives"]] == [f"skeletons://{tmp_path / 'p' / 'swc'}", "label"]
+
+
+@pytest.mark.parametrize(
+    "settings, message",
+    [
+        ({"meshes": {"v1": {"x": "a"}, "y": "b"}}, "both sources and versions"),
+        ({"meshes": {"v2": {"x": "a"}, "v1": {"z": "b"}}}, "meshes for z, but only neurons of x, y"),
+        ({"meshes": {"v2": {"x": "a"}, "v1": {"x": "b"}}, "mesh_ids": {"v1": "no"}}, "no column no"),
+        ({"meshes": {"v2": {"x": "a"}, "v1": {"x": "b"}}, "mesh_ids": {"v2": "label"}}, "further versions"),
+        ({"mesh_ids": {"v1": "label"}}, "further versions"),
+    ],
+)
+def test_wrong_versions_of_the_meshes(full, tmp_path, settings, message):
+    with pytest.raises(ValueError, match=message):
+        full.save(tmp_path / "p", **settings)
+    assert not (tmp_path / "p").exists()
+
+
 def test_files_with_annotations_come_along(full, tmp_path):
     (tmp_path / "ann.csv").write_text("id")
     config = {"filepath": str(tmp_path / "ann.csv")}
